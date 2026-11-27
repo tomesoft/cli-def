@@ -5,6 +5,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-11-27
+
+### Added
+
+- Added project initialization and CLI test generation and execution commands
+- Added Japanese documentation
+
+### Changed
+
+- Set the minimum supported Python version to 3.12
+
+### Fixed
+
+- Fixed transitive inheritance through included concrete commands
+- Fixed Click dispatch for root commands
+- Fixed forwarding help to downstream CLIs with argparse
+- Included the project template TOML in built distributions
+
+---
+
 ## [0.2.0] - 2026-04-19
 
 ### Added

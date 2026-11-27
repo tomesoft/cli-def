@@ -1,6 +1,6 @@
 # cli-def
 
-[日本語](README.ja.md)
+[日本語](https://github.com/tomesoft/cli-def/blob/main/README.ja.md)
 
 A declarative DSL for defining CLI structures with a unified runtime and REPL for argparse/click backends.
 
@@ -39,6 +39,8 @@ https://github.com/tomesoft/cli-def
 - CLI chaining (execute one CLI from another)
 
 ## 📦 Installation
+
+Requires Python 3.12 or later.
 
 Core (argparse only)
 

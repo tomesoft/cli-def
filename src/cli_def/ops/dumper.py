@@ -23,9 +23,6 @@ from .utils.renderer import (
     RowConditionalStyle,
 )
 
-#from .utils.simple_pager import simple_pager
-
-
 class CliDefDumper:
     COL_KEY        = "key"
     COL_CLS        = "cls"
@@ -279,10 +276,5 @@ class CliDefDumper:
         rendered_seq = renderer.render_table(table)
 
         if rendered_seq:
-            # if pager:
-            #     simple_pager(rendered_seq)
-            # else:
-            #     for line in rendered_seq:
-            #         print_func(line)
             for line in rendered_seq:
                 print_func(f"{' ' * row_offset}{line}")

@@ -40,6 +40,8 @@ https://github.com/tomesoft/cli-def
 
 ## 📦 インストール
 
+Python 3.12 以降が必要です。
+
 コア（argparse のみ）
 
 ```bash
