@@ -2,6 +2,19 @@
 # package marker
 
 from .common.mult_def import MultDef
+from .spec_type import (
+    SpecType,
+    SpecTypeRegistry,
+    get_spec_type_registry,
+    reset_spec_type_registry,
+)
+from .builtin_spec_types import (
+    PathSpec,
+    ChoiceSpec,
+    IntegerSpec,
+    PortSpec,
+    register_builtin_spec_types,
+)
 from .raw import (
     CliDefNode,
     ArgumentDef,
@@ -19,6 +32,17 @@ from .resolved import (
 
 __all__ = [
     "MultDef",
+
+    "SpecType",
+    "SpecTypeRegistry",
+    "get_spec_type_registry",
+    "reset_spec_type_registry",
+
+    "PathSpec",
+    "ChoiceSpec",
+    "IntegerSpec",
+    "PortSpec",
+    "register_builtin_spec_types",
 
     "CliDefNode",
     "ArgumentDef",

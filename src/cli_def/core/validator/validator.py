@@ -33,6 +33,8 @@ class CliDefValidationCode(Enum):
     E_ARG_BOUND_TYPE_ERROR = (auto(), CliDefValidationCategory.ARG, CliDefValidationLevel.ERROR)
     E_ARG_NOT_IN_CHOICES = (auto(), CliDefValidationCategory.ARG, CliDefValidationLevel.ERROR)
     E_ARG_MULT_ERROR = (auto(), CliDefValidationCategory.ARG, CliDefValidationLevel.ERROR)
+    E_ARG_SPEC_TYPE_VALIDATION_ERROR = (auto(), CliDefValidationCategory.ARG, CliDefValidationLevel.ERROR)
+    W_ARG_UNKNOWN_SPEC_TYPE = (auto(), CliDefValidationCategory.ARG, CliDefValidationLevel.WARNING)
 
     E_CMD_DUPLICATE_OPTION = (auto(), CliDefValidationCategory.CMD, CliDefValidationLevel.ERROR)
     E_CMD_CONFLICT_ALIAS = (auto(), CliDefValidationCategory.CMD, CliDefValidationLevel.ERROR)

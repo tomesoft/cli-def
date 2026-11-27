@@ -196,6 +196,7 @@ class CliDefResolver:
             choices=arg.choices,
             default=arg.default,
             is_flag=arg.is_flag,
+            spec_type=arg.spec_type,
             extra_defs=arg.extra_defs,
         )
         if arg.has_bound_value:
@@ -217,6 +218,7 @@ class CliDefResolver:
             choices=argDef.choices,
             default=argDef.default,
             is_flag=argDef.is_flag,
+            spec_type=argDef.spec_type,
             extra_defs=argDef.extra_defs,
             )
         #print(f"@@@@ resolve_argumentDef remaining: {remaining}")

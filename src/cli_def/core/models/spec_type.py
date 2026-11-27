@@ -1,0 +1,160 @@
+# cli_def/core/models/spec_type.py
+from __future__ import annotations
+from typing import Any, Protocol, Callable, Dict, Optional
+from abc import ABC, abstractmethod
+
+
+# --------------------------------------------------------------------------------
+# SpecType protocol
+# User applications implement this for custom validation/transformation
+# --------------------------------------------------------------------------------
+class SpecType(Protocol):
+    """Protocol for custom specification type validators/transformers."""
+
+    def validate(self, value: Any) -> Any:
+        """
+        Validate and optionally transform the value.
+        
+        Args:
+            value: The value to validate
+            
+        Returns:
+            Validated/transformed value
+            
+        Raises:
+            ValueError: If validation fails
+        """
+        ...
+
+    def describe(self) -> str:
+        """
+        Return a human-readable description of this spec type for help text.
+        
+        Returns:
+            Description string
+        """
+        ...
+
+
+# --------------------------------------------------------------------------------
+# SpecTypeRegistry
+# Central registry for custom spec types
+# --------------------------------------------------------------------------------
+class SpecTypeRegistry:
+    """Registry for custom specification types."""
+
+    def __init__(self):
+        self._registry: Dict[str, SpecType] = {}
+
+    def register(self, name: str, spec_type: SpecType) -> None:
+        """
+        Register a custom spec type.
+        
+        Args:
+            name: Unique identifier for the spec type (e.g., 'PathSpec', 'URLSpec')
+            spec_type: Implementation of SpecType protocol
+        """
+        self._registry[name] = spec_type
+
+    def unregister(self, name: str) -> None:
+        """
+        Unregister a spec type.
+        
+        Args:
+            name: Identifier of the spec type to remove
+        """
+        if name in self._registry:
+            del self._registry[name]
+
+    def get(self, name: str) -> Optional[SpecType]:
+        """
+        Get a registered spec type.
+        
+        Args:
+            name: Identifier of the spec type
+            
+        Returns:
+            The SpecType implementation or None if not registered
+        """
+        return self._registry.get(name)
+
+    def has(self, name: str) -> bool:
+        """
+        Check if a spec type is registered.
+        
+        Args:
+            name: Identifier of the spec type
+            
+        Returns:
+            True if registered, False otherwise
+        """
+        return name in self._registry
+
+    def validate(self, spec_type_name: str, value: Any) -> Any:
+        """
+        Validate a value using a registered spec type.
+        
+        Args:
+            spec_type_name: Identifier of the spec type
+            value: The value to validate
+            
+        Returns:
+            Validated/transformed value
+            
+        Raises:
+            ValueError: If the spec type is not registered or validation fails
+        """
+        spec_type = self.get(spec_type_name)
+        if spec_type is None:
+            raise ValueError(f"Unknown spec type: {spec_type_name!r}")
+        return spec_type.validate(value)
+
+    def describe(self, spec_type_name: str) -> str:
+        """
+        Get the description of a registered spec type.
+        
+        Args:
+            spec_type_name: Identifier of the spec type
+            
+        Returns:
+            Description string
+            
+        Raises:
+            ValueError: If the spec type is not registered
+        """
+        spec_type = self.get(spec_type_name)
+        if spec_type is None:
+            raise ValueError(f"Unknown spec type: {spec_type_name!r}")
+        return spec_type.describe()
+
+    def list_registered(self) -> Dict[str, str]:
+        """
+        List all registered spec types with their descriptions.
+        
+        Returns:
+            Dictionary mapping spec type names to their descriptions
+        """
+        return {name: spec_type.describe() for name, spec_type in self._registry.items()}
+
+
+# Global registry instance
+_global_registry: Optional[SpecTypeRegistry] = None
+
+
+def get_spec_type_registry() -> SpecTypeRegistry:
+    """
+    Get or create the global spec type registry.
+    
+    Returns:
+        The global SpecTypeRegistry instance
+    """
+    global _global_registry
+    if _global_registry is None:
+        _global_registry = SpecTypeRegistry()
+    return _global_registry
+
+
+def reset_spec_type_registry() -> None:
+    """Reset the global registry (useful for testing)."""
+    global _global_registry
+    _global_registry = None

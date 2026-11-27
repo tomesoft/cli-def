@@ -105,6 +105,9 @@ class ArgumentDefProtocol(Protocol):
     @property
     def is_flag(self) -> bool|None:
         ...
+    @property
+    def spec_type(self) -> str|None:
+        ...
 
 
 # --------------------------------------------------------------------------------

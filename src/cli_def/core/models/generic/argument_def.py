@@ -29,6 +29,7 @@ class AbstractArgumentDef(
         "choices",
         "default",
         "is_flag",
+        "spec_type",
     })
 
     def __init__(
@@ -46,6 +47,7 @@ class AbstractArgumentDef(
             choices: Iterable[Any]|None = None,
             default: Any|None = None,
             is_flag: bool|None = None,
+            spec_type: str|None = None,
 
             extra_defs: Mapping[str, Any]|None = None,
         ):
@@ -58,6 +60,7 @@ class AbstractArgumentDef(
         self._choices: list[Any]|None = list(choices) if choices is not None else None
         self._default: Any|None = default
         self._is_flag: bool|None = is_flag
+        self._spec_type: str|None = spec_type
 
         # fix mult
         tmp_mult: MultDef|None = MultDef.from_any(mult) if mult is not None else None
@@ -97,6 +100,9 @@ class AbstractArgumentDef(
     @property
     def is_flag(self) -> bool|None:
         return self._is_flag
+    @property
+    def spec_type(self) -> str|None:
+        return self._spec_type
 
     @property
     def is_leaf(self) -> bool:

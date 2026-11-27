@@ -84,8 +84,8 @@ def test_cli_def_parser_simple(simple_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert len(argdef0.extra_defs) == 1
-    assert argdef0.extra_defs["spec_type"] == "path"
+    assert argdef0.spec_type == "path"
+    assert len(argdef0.extra_defs) == 0
     argdef1 = result.arguments[1]
     assert argdef1.key == "optional_option"
     assert argdef1.defpath == "/SimpleCLI/optional_option"
@@ -151,8 +151,8 @@ def test_cli_def_parser_command(command_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert len(argdef0.extra_defs) == 1
-    assert argdef0.extra_defs["spec_type"] == "path"
+    assert argdef0.spec_type == "path"
+    assert len(argdef0.extra_defs) == 0
     argdef1 = cmd2.arguments[1]
     assert argdef1.key == "optional_option"
     assert argdef1.defpath == "/MyCLI/command2/optional_option"
@@ -249,8 +249,8 @@ def test_cli_def_parser_command_w_template(command_w_template_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert len(argdef0.extra_defs) == 1
-    assert argdef0.extra_defs["spec_type"] == "path"
+    assert argdef0.spec_type == "path"
+    assert len(argdef0.extra_defs) == 0
     argdef1 = cmd_tmpl_1.arguments[1]
     assert argdef1.key == "optional_option"
     assert argdef1.defpath == "/MyCLI/_command_templ_1/optional_option"
@@ -316,8 +316,8 @@ def test_cli_def_parser_subcommand(subcommand_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert len(argdef0.extra_defs) == 1
-    assert argdef0.extra_defs["spec_type"] == "path"
+    assert argdef0.spec_type == "path"
+    assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd1_2.arguments[1]
     assert argdef1.key == "optional_option"
     assert argdef1.defpath == "/MyCLI/command1/subcommand1_2/optional_option"
@@ -404,8 +404,8 @@ def test_cli_def_parser_subcommand_w_template(subcommand_w_template_cli_def_path
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert len(argdef0.extra_defs) == 1
-    assert argdef0.extra_defs["spec_type"] == "path"
+    assert argdef0.spec_type == "path"
+    assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd1_tmpl_1.arguments[1]
     assert argdef1.key == "optional_option"
     assert argdef1.defpath == "/MyCLI/command1/_subcommand_templ_1/optional_option"
@@ -478,8 +478,8 @@ def test_cli_def_parser_subcommand_w_template(subcommand_w_template_cli_def_path
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert len(argdef0.extra_defs) == 1
-    assert argdef0.extra_defs["spec_type"] == "path"
+    assert argdef0.spec_type == "path"
+    assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd2_0.arguments[1]
     assert argdef1.key == "optional_option2"
     assert argdef1.defpath == "/MyCLI/command2/_subcommand2/optional_option2"

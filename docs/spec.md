@@ -81,6 +81,7 @@ args = [
   {key="name", mult="?", type="str"},
   {key="upper", option="--upper", aliases=["-U"], is_flag=true, default=false},
   {key="plan", option="--plan", choices=["A", "B", "C"], default="A"},
+  {key="path", spec_type="path"},
 ]
 ```
 
@@ -96,7 +97,56 @@ args = [
 |is_flag|bool|optional|trueならフラグ(*1)
 |choices|list[Any]|optional|選択肢リスト
 |default|Any|optional|デフォルト値
+|spec_type|str|optional|値の仕様型(例: "path", "port", "integer")
 |help|str|optional|ヘルプ
+
+### 4.1.1 spec_type Field
+
+The `spec_type` field enables specification-based validation and transformation of argument values.
+This allows user applications to define custom validation rules beyond basic type checking.
+
+Built-in spec types (provided by cli-def):
+- `path`: File or directory path validation
+- `integer`: Integer value validation
+- `port`: Network port number validation (1-65535)
+
+Custom spec types can be registered at runtime:
+
+```python
+from cli_def.core.models import get_spec_type_registry, SpecType
+
+class CustomSpec:
+    def validate(self, value):
+        # Validate and optionally transform the value
+        if not is_valid(value):
+            raise ValueError(f"Invalid: {value}")
+        return transform(value)
+    
+    def describe(self):
+        return "Custom validation spec"
+
+registry = get_spec_type_registry()
+registry.register("custom", CustomSpec())
+```
+
+Validation is performed in the CLI handler using runtime support functions:
+
+```python
+from cli_def.runtime import validate_argument_spec_types, transform_argument_values
+
+@cli_def_handler
+def my_handler(event: CliEvent):
+    # Option 1: Validate without transformation
+    errors = validate_argument_spec_types(event)
+    if errors:
+        # Handle validation errors
+        for param_key, error_msg in errors.items():
+            print(f"Error in {param_key}: {error_msg}")
+    
+    # Option 2: Transform values (may raise ValueError on invalid input)
+    transformed_params = transform_argument_values(event)
+    # transformed_params now contains validated/transformed values
+```
 
 (*1) If is_flag is true:
 

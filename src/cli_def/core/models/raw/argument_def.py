@@ -28,6 +28,7 @@ class ArgumentDef(
         "choices",
         "default",
         "is_flag",
+        "spec_type",
     })
 
     def __init__(
@@ -45,6 +46,7 @@ class ArgumentDef(
             choices: Iterable[Any]|None = None,
             default: Any|None = None,
             is_flag: bool|None = None,
+            spec_type: str|None = None,
 
             extra_defs: Mapping[str, Any]|None = None,
         ):
@@ -57,6 +59,7 @@ class ArgumentDef(
         self._choices: list[Any]|None = list(choices) if choices is not None else None
         self._default: Any|None = default
         self._is_flag: bool|None = is_flag
+        self._spec_type: str|None = spec_type
 
         # fix mult
         tmp_mult: MultDef|None = MultDef.from_any(mult) if mult is not None else None
@@ -96,6 +99,9 @@ class ArgumentDef(
     @property
     def is_flag(self) -> bool|None:
         return self._is_flag
+    @property
+    def spec_type(self) -> str|None:
+        return self._spec_type
 
     @property
     def is_leaf(self) -> bool:
@@ -162,6 +168,8 @@ class ArgumentDef(
             self._default = other.default
         if self._is_flag is None:
             self._is_flag = other.is_flag
+        if self._spec_type is None:
+            self._spec_type = other.spec_type
 
 
     def override_with(self, other: ArgumentDef):
@@ -185,3 +193,5 @@ class ArgumentDef(
             self._default = other.default
         if other.is_flag is not None:
             self._is_flag = other.is_flag
+        if other.spec_type is not None:
+            self._spec_type = other.spec_type

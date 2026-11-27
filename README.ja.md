@@ -20,6 +20,13 @@ https://github.com/tomesoft/cli-def
 - ヘルプとダンプの出力を改善
 - `_early` 解析フェーズを導入
 
+## 0.3.0 の新機能（予定）
+
+- **spec_type 属性**: 引数値の仕様型（specification type）バリデーションをサポート
+  - カスタム仕様型の登録と実行時バリデーション
+  - 組み込み仕様型: `path`, `integer`, `port`
+  - ユーザアプリケーション固有の検証ルール定義に対応
+
 ## ✨ 機能
 
 - CLI 構造を宣言的に定義（TOML / Python モデル）
@@ -35,6 +42,7 @@ https://github.com/tomesoft/cli-def
   - Dispatcher
   - エントリポイントの解決（`module:function`）
   - 結果の伝播
+  - **仕様型（spec_type）バリデーション**
 - 対話型 REPL をサポート
 - CLI チェーン（一つの CLI から別の CLI を実行）
 
