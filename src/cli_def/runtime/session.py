@@ -116,7 +116,10 @@ class CliSession(CliSessionProtocol):
         if path is None:
             return False
         parser = CliDefParser()
-        new_cli_def = parser.parse_from_toml(path)
+        try:
+            new_cli_def = parser.parse_from_toml(path)
+        except (FileNotFoundError, IsADirectoryError):
+            return False
         if new_cli_def is None:
             return False
         self.cli_def = new_cli_def

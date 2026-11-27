@@ -1,5 +1,7 @@
 # TODO
 
+[日本語](TODO.ja.md)
+
 This is a roadmap and idea list for cli-def.  
 Some items are experimental and not guaranteed to be implemented.
 See [README](README.md) for overview.

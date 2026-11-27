@@ -39,8 +39,11 @@ class CliTestRunner:
 
     def load_tests(self, path: PathLike) -> Mapping[str, Any]|None:
         mapping = {}
-        with open(path, "rb") as file:
-            mapping = tomllib.load(file)
+        try:
+            with open(path, "rb") as file:
+                mapping = tomllib.load(file)
+        except (FileNotFoundError, IsADirectoryError):
+            return None
         if "cli_test" in mapping:
             self._test_file = Path(path)
             return mapping["cli_test"]

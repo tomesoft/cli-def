@@ -18,7 +18,8 @@ from cli_def import (
 
 from cli_def.core.models import ResolvedCliDef, ResolvedArgumentDef
 from cli_def.core.resolver import CliDefResolver
-from cli_def.backend.click import ClickBuilder
+from cli_def.backend.click import ClickBuilder, ClickBinder
+from cli_def.runtime import CliRuntimeContext
 
 def data_path() -> Path:
     return Path(__file__).parent.parent.parent / "data"
@@ -62,6 +63,40 @@ def prepare_cli_def(path: Path) -> ResolvedCliDef:
 # helper method whether key:val entry is in output
 def is_entry_in(key: str, val: Any, output: str) -> Any:
     return re.search(f"{key!r}: {val!r}", output)
+
+
+def test_click_binder_dispatches_leaf_command_and_skips_group():
+    calls = []
+
+    class RecordingDispatcher:
+        def _dispatch(self, defpath, kwargs, extra_args=None, ctx=None):
+            calls.append((defpath, kwargs, extra_args, ctx))
+            return "dispatched"
+
+    runtime_ctx = CliRuntimeContext(backend="click")
+    binder = ClickBinder(RecordingDispatcher(), ctx=runtime_ctx)
+    leaf = click.Command(
+        "leaf",
+        params=[click.Option(["--name"])],
+    )
+    group = click.Group("group")
+    original_group_callback = group.callback
+
+    binder.bind({
+        "/MyCLI/leaf": leaf,
+        "/MyCLI/group": group,
+    })
+
+    assert group.callback is original_group_callback
+
+    runner = CliRunner()
+    result = runner.invoke(leaf, ["--name", "Ada"])
+
+    assert result.exit_code == 0
+    assert calls == [
+        ("/MyCLI/leaf", {"name": "Ada"}, [], runtime_ctx),
+    ]
+
 
 def test_click_builder_hello_world(hello_world_cli_def_path):
     cliDef = prepare_cli_def(hello_world_cli_def_path)

@@ -1,5 +1,7 @@
 # cli-def
 
+[日本語](README.ja.md)
+
 A declarative DSL for defining CLI structures with a unified runtime and REPL for argparse/click backends.
 
 project page:

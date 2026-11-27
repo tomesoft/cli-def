@@ -75,3 +75,40 @@ def test_mult_def_from_any_list_1():
 def test_mult_def_from_any_mapping_1():
     mult = MultDef.from_any({"lower": 3, "upper":4})
     assert mult == MultDef(3, 4)
+
+
+def test_mult_def_accepts_len_boundaries():
+    assert MultDef(2, 3).accepts_len(2)
+    assert MultDef(2, 3).accepts_len(3)
+    assert not MultDef(2, 3).accepts_len(1)
+    assert not MultDef(2, 3).accepts_len(4)
+    assert MultDef(2, None).accepts_len(100)
+
+
+def test_mult_def_round_trips_and_invalid_specs():
+    mult = MultDef.from_any(MultDef(1, None))
+    assert mult == MultDef(1, None)
+    assert mult.to_tuple() == (1, None)
+    assert mult.to_dict() == {"lower": 1, "upper": None}
+    assert mult.to_sequence() == [1, None]
+    assert mult.to_str(span=True) == "1..*"
+    assert MultDef.from_sequence([3]) == MultDef(3, 3)
+    assert MultDef.from_mapping({"lower": "2", "upper": "*"}) == MultDef(2, None)
+
+    with pytest.raises(ValueError, match="Invalid mult spec"):
+        MultDef.from_any(1.5)
+
+    with pytest.raises(ValueError, match="Invalid mult spec"):
+        MultDef.from_str("bad")
+
+    with pytest.raises(ValueError, match="Invalid range"):
+        MultDef.from_str("3..2")
+
+    with pytest.raises(ValueError, match="Invalid mult spec"):
+        MultDef.from_mapping({"lower": 1})
+
+    with pytest.raises(ValueError, match="Invalid mult spec"):
+        MultDef.from_sequence([])
+
+    with pytest.raises(ValueError, match="Invalid mult spec"):
+        MultDef.from_sequence([1, 2, 3])

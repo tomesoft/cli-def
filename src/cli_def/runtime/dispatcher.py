@@ -80,7 +80,7 @@ class CliDispatcher:
         command = self.cli_def.find_by_defpath(defpath)
         if command is None:
             raise RuntimeError(f"Command not found from defpath: [{defpath}]")
-        assert isinstance(command, ResolvedCommandDef)
+        assert isinstance(command, (ResolvedCliDef, ResolvedCommandDef))
         params = self._normalize(command, dict(kwargs))
         event = CliEvent.create(
             path=defpath,

@@ -1,6 +1,8 @@
 
 # Changelog
 
+[日本語](CHANGELOG.ja.md)
+
 All notable changes to this project will be documented in this file.
 
 ## [0.2.0] - 2026-04-19

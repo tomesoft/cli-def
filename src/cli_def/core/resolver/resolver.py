@@ -25,6 +25,7 @@ class CliDefResolver:
 
     def __init__(self):
         self.defpath_mapping: dict[str, CliDefNode]|None = None
+        self._resolving_commands: set[int] = set()
 
     def resolve_include(self, cli_def: CliDef) -> CliDef:
 
@@ -41,6 +42,9 @@ class CliDefResolver:
         for file in cli_def.include:
             path = basepath / file
             logging.debug(f"@@@@ include path = {path}")
+            if not path.exists():
+                logging.warning(f"Could not resolve include: file not found: {path}")
+                continue
             if path == cli_def.source:
                 continue
             paths.append(path)
@@ -104,8 +108,17 @@ class CliDefResolver:
     def resolve_commandDef(self, cmdDef: CommandDef) -> ResolvedCommandDef|None:
         if cmdDef.is_template:
             return None
+        if id(cmdDef) in self._resolving_commands:
+            logging.warning(f"Cyclic inheritance detected at CommandDef({cmdDef.defpath})")
+            return None
 
+        self._resolving_commands.add(id(cmdDef))
+        try:
+            return self._resolve_commandDef(cmdDef)
+        finally:
+            self._resolving_commands.discard(id(cmdDef))
 
+    def _resolve_commandDef(self, cmdDef: CommandDef) -> ResolvedCommandDef|None:
         tmp_cmdDef = CommandDef(cmdDef.key)
 
         new_arg_def_mapping: dict[str, ResolvedArgumentDef] = {}
@@ -114,10 +127,26 @@ class CliDefResolver:
         for predecessor in self.get_predecessors(cmdDef):
             tmp_cmdDef.override_with(predecessor)
 
-            for arg in predecessor.arguments:
-                resolved_argDef = self.resolve_argumentDef(arg)
-                if resolved_argDef:
+            if predecessor.is_template:
+                for arg in predecessor.arguments:
+                    resolved_argDef = self.resolve_argumentDef(arg)
                     new_arg_def_mapping[resolved_argDef.key] = resolved_argDef
+            else:
+                resolved_predecessor = self.resolve_commandDef(predecessor)
+                if resolved_predecessor is not None:
+                    if resolved_predecessor.help is not None:
+                        tmp_cmdDef._help = resolved_predecessor.help
+                    if resolved_predecessor.entrypoint is not None:
+                        tmp_cmdDef._entrypoint = resolved_predecessor.entrypoint
+                    if resolved_predecessor.group is not None:
+                        tmp_cmdDef._group = resolved_predecessor.group
+                    if resolved_predecessor.bound_params:
+                        tmp_cmdDef._bind.update(resolved_predecessor.bound_params)
+                    tmp_cmdDef._extra_defs.update(resolved_predecessor.extra_defs)
+
+                    for arg in resolved_predecessor.arguments:
+                        resolved_argDef = self.copy_resolved_argument(arg)
+                        new_arg_def_mapping[resolved_argDef.key] = resolved_argDef
 
         resolved_subcommands: list[ResolvedCommandDef] = []
         # 2) apply from children
@@ -146,12 +175,32 @@ class CliDefResolver:
             help=tmp_cmdDef.help,
             entrypoint=tmp_cmdDef.entrypoint,
             group=tmp_cmdDef.group,
+            aliases=tmp_cmdDef.aliases,
             bound_params=tmp_cmdDef.bind,
             subcommands=resolved_subcommands,
             arguments=[arg for _, arg in new_arg_def_mapping.items()],
         )
 
         return resolved_cmdDef
+
+
+    def copy_resolved_argument(self, arg: ResolvedArgumentDef) -> ResolvedArgumentDef:
+        kwargs = dict(
+            definition=arg.definition,
+            help=arg.help,
+            dest=arg.dest,
+            option=arg.option,
+            aliases=arg.aliases,
+            type=arg.type,
+            mult=arg.mult,
+            choices=arg.choices,
+            default=arg.default,
+            is_flag=arg.is_flag,
+            extra_defs=arg.extra_defs,
+        )
+        if arg.has_bound_value:
+            kwargs["bound_value"] = arg.bound_value
+        return ResolvedArgumentDef(arg.key, **kwargs)
 
 
     def resolve_argumentDef(self, argDef: ArgumentDef) -> ResolvedArgumentDef:
