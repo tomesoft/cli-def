@@ -13,6 +13,7 @@ from cli_def.runtime import (
     CliHandlerResultKind,
     CliRunner,
     CliRuntimeContext,
+    PreDispatchError,
 )
 
 
@@ -216,3 +217,66 @@ key = "Demo"
     runner = CliRunner(raw, fallback_handler=failing_handler)
     with pytest.raises(ValueError, match="handler failed"):
         runner.run(["fail"])
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_pre_dispatch_hook_runs_after_binding_and_can_reject(backend, monkeypatch, caplog):
+    if backend == "click":
+        pytest.importorskip("click")
+    monkeypatch.setattr(logging.getLogger(), "level", logging.getLogger().level)
+    raw = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Demo"
+
+[cli.run]
+args = [
+  {key = "target", type = "str"},
+  {key = "where", option = "--where", type = "str"},
+]
+bind = {target = "fixed"}
+""")
+    assert raw is not None
+    calls = []
+
+    def hook(event):
+        calls.append(("hook", event))
+        if event.params["where"] == "bad":
+            raise PreDispatchError("invalid path")
+
+    def handler(event):
+        calls.append(("handler", event))
+        return CliHandlerResult.make_result(event, data="done")
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       pre_dispatch_hook=hook)
+    result = runner.run(["run", "--where", "good"])
+    assert result.exit_code == 0
+    assert result.results[0].data == "done"
+    assert [name for name, _ in calls] == ["hook", "handler"]
+    assert calls[0][1] is calls[1][1]
+    assert calls[0][1].params == {"target": "fixed", "where": "good"}
+
+    calls.clear()
+    result = runner.run(["run", "--where", "bad"])
+    assert [name for name, _ in calls] == ["hook"]
+    assert result.exit_code == 1
+    assert result.results[0].kind == CliHandlerResultKind.FAILED
+    assert result.results[0].defpath == "/Demo/run"
+    assert result.results[0].message == "invalid path"
+    assert "/Demo/run: invalid path" in caplog.text
+
+
+def test_pre_dispatch_hook_applies_to_dry_run_and_unexpected_errors_propagate():
+    raw = CliDefParser().parse_from_toml_text('[cli]\nkey = "Demo"\n')
+    assert raw is not None
+    calls = []
+
+    def hook(event):
+        calls.append("hook")
+        raise RuntimeError("hook bug")
+
+    runner = CliRunner(raw, dry_run_handler=lambda event: calls.append("handler"),
+                       pre_dispatch_hook=hook)
+    with pytest.raises(RuntimeError, match="hook bug"):
+        runner.run([])
+    assert calls == ["hook"]

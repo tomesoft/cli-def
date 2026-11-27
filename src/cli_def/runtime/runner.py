@@ -15,6 +15,7 @@ from ..core.models import (
 from ..backend.argparse import ArgparseBuilder
 from ..ops import CliDefDumper
 from ..core.resolver import CliDefResolver
+from ..core.models.spec_type import SpecTypeValidationMode
 
 
 from .dispatcher import CliDispatcher
@@ -44,6 +45,8 @@ class CliRunner:
             session: CliSession|None = None,
             handle_early_parse: bool = False,
             dry_run_handler: Callable[[CliEvent], CliHandlerResult|None]|None = None,
+            pre_dispatch_hook: Callable[[CliEvent], None]|None = None,
+            spec_type_mode: SpecTypeValidationMode = "permissive",
             ):
         self.cli_def = cli_def
         self.fallback_handler = fallback_handler
@@ -60,6 +63,8 @@ class CliRunner:
             self.cli_def_resolved,
             fallback_handler=self.fallback_handler,
             dry_run_handler=dry_run_handler,
+            pre_dispatch_hook=pre_dispatch_hook,
+            spec_type_mode=spec_type_mode,
         )
 
 

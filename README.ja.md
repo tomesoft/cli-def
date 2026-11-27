@@ -112,6 +112,85 @@ cli-def demo advanced
 プロファイル:
 https://github.com/tomesoft/cli-def/tree/main/src/cli_def/demo/profiles
 
+## ディスパッチ前フック
+
+正規化済みのイベントをハンドラー実行前に確認するフックを一つ指定できます。
+argparse と click のどちらでも利用できます。
+
+```python
+from cli_def.runtime import CliRunner, PreDispatchError
+
+def check_event(event):
+    if event.params.get("where") == "invalid":
+        raise PreDispatchError("Invalid path")
+
+runner = CliRunner(cli_def, pre_dispatch_hook=check_event)
+result = runner.run(["search", "--where", "invalid"])
+```
+
+イベントは読み取り専用として扱ってください。フックは dry-run ハンドラーの前にも
+実行されます。`PreDispatchError` はログに記録され、ハンドラーを呼ばずに失敗の
+`CliHandlerResult` と終了コード 1 を返します。それ以外の例外は伝播します。
+省略または `None` の場合、標準フックが `spec_type` を検証します。
+標準フック以外を指定すると標準フックは置き換えられます。
+`CliSession` でもフックとモードを指定でき、reload 後も維持されます。
+
+```python
+from cli_def.core.models import get_spec_type_registry, register_builtin_spec_types
+from cli_def.runtime import CliRunner, empty_pre_dispatch_hook
+
+register_builtin_spec_types(get_spec_type_registry())
+runner = CliRunner(cli_def)                          # permissive
+runner = CliRunner(cli_def, spec_type_mode="strict")
+runner = CliRunner(cli_def, pre_dispatch_hook=empty_pre_dispatch_hook)
+```
+
+`permissive`（デフォルト）は未登録の仕様型を警告して通過させます。
+`strict` は未登録をエラーにします。両モードとも登録済み・TOML 定義済みの
+仕様型で検証に失敗した場合はエラーです。ビルトイン型の登録は自動ではありません。
+`spec_type_mode` は標準フックに適用され、カスタムフックには適用されません。
+
+仕様型はレジストリに登録するか、TOML で定義できます。
+組み込みの TOML 定義を読み込む場合は、次のように指定します。
+
+```toml
+[cli]
+key = "MyApp"
+include = ["builtin:spec_types.toml"]
+
+[cli.search]
+args = [{key = "where", option = "--where", spec_type = "posix_path"}]
+```
+
+組み込み型は `ascii_identifier`（英字で始まる英数字）、`slug`（小文字英数字と
+区切りハイフン）、`uuid`（UUID の表記形式）、`hex`（16進文字列）、
+`posix_path`（空文字と NUL を除くパス文字列）です。`posix_path` は Unicode、
+空白、改行、バックスラッシュも許容します。存在・アクセス権・長さ・エンコーディング
+など、実際のファイルシステムで使用可能かどうかは確認しません。
+組み込み include と通常のファイル include は併用できます。
+
+独自の型は次のように定義します。
+
+```toml
+[spec_types.identifier]
+regex_pattern = '[a-zA-Z][a-zA-Z0-9]*'
+
+[cli]
+key = "MyApp"
+
+[cli.search]
+args = [
+  {key = "where", option = "--where", spec_type = "identifier"},
+  {key = "ignore", option = "--ignore", spec_type = "identifier"},
+]
+```
+
+正規表現は Python の `re.fullmatch` で値全体に適用されます。省略された任意の値は
+検証せず、複数値は各要素を検証します。定義の不正な正規表現や include 間の名前の
+重複は読み込み・解決時にエラーとなります。レジストリとの名前の重複は検証時に
+エラーとなります。このフックは値を変換しません。省略されていない値については、
+レジストリ型には値全体が渡されます。
+
 ## 🖥 対話モード（REPL）
 
 ```bash

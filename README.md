@@ -104,6 +104,86 @@ cli-def demo advanced
 See profiles:
 https://github.com/tomesoft/cli-def/tree/main/src/cli_def/demo/profiles
 
+## Pre-dispatch hook
+
+An application can provide a single hook to inspect the normalized event before
+the handler runs, with either backend:
+
+```python
+from cli_def.runtime import CliRunner, PreDispatchError
+
+def check_event(event):
+    if event.params.get("where") == "invalid":
+        raise PreDispatchError("Invalid path")
+
+runner = CliRunner(cli_def, pre_dispatch_hook=check_event)
+result = runner.run(["search", "--where", "invalid"])
+```
+
+Treat the event as read-only. The hook also runs before a dry-run handler. A
+`PreDispatchError` is logged and produces a failed `CliHandlerResult` and exit
+code 1 without calling the handler; other exceptions propagate. When omitted or
+set to `None`, the standard hook validates `spec_type`. A custom hook replaces
+the standard hook. `CliSession` also accepts the hook and mode, retaining them
+across reloads:
+
+```python
+from cli_def.core.models import get_spec_type_registry, register_builtin_spec_types
+from cli_def.runtime import CliRunner, empty_pre_dispatch_hook
+
+register_builtin_spec_types(get_spec_type_registry())
+runner = CliRunner(cli_def)  # permissive
+runner = CliRunner(cli_def, spec_type_mode="strict")
+runner = CliRunner(cli_def, pre_dispatch_hook=empty_pre_dispatch_hook)
+```
+
+`permissive` (the default) warns and skips unknown spec types; `strict` treats
+them as errors. Both modes reject invalid values for known spec types.
+Built-in types must be registered explicitly. `spec_type_mode` applies only
+to the standard hook, not to a custom hook.
+
+Register spec types beforehand or define them in TOML:
+
+The built-in TOML definitions can be included alongside local files:
+
+```toml
+[cli]
+key = "MyApp"
+include = ["builtin:spec_types.toml"]
+
+[cli.search]
+args = [{key = "where", option = "--where", spec_type = "posix_path"}]
+```
+
+The included types are `ascii_identifier` (ASCII letter followed by letters
+or digits), `slug` (lowercase alphanumeric segments separated by hyphens),
+`uuid` (UUID textual form), `hex` (hexadecimal characters), and `posix_path`
+(a non-empty path string without NUL). `posix_path` permits Unicode, whitespace,
+newlines, and backslashes; it does not check existence, permissions, lengths,
+encoding, or whether a particular filesystem accepts the path.
+
+Custom definitions can be declared as follows:
+
+```toml
+[spec_types.identifier]
+regex_pattern = '[a-zA-Z][a-zA-Z0-9]*'
+
+[cli]
+key = "MyApp"
+
+[cli.search]
+args = [
+  {key = "where", option = "--where", spec_type = "identifier"},
+  {key = "ignore", option = "--ignore", spec_type = "identifier"},
+]
+```
+
+Patterns use Python `re.fullmatch`. An omitted optional value is skipped and
+multiple values are checked individually. Invalid patterns and duplicate names
+across includes fail during loading/resolution; duplicates with the registry
+fail during validation. The hook does not transform values; registered
+validators receive the complete value when it is present.
+
 ## 🖥 Interactive Mode (REPL)
 
 ```bash

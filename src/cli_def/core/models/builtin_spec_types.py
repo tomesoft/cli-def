@@ -150,6 +150,13 @@ def register_builtin_spec_types(registry: Any) -> None:
     Args:
         registry: A SpecTypeRegistry instance
     """
-    registry.register("path", PathSpec())
-    registry.register("integer", IntegerSpec())
-    registry.register("port", PortSpec())
+    specs = (
+        ("path", PathSpec()),
+        ("integer", IntegerSpec()),
+        ("port", PortSpec()),
+    )
+    for name, _ in specs:
+        if registry.has(name):
+            raise ValueError(f"Duplicate spec type: {name!r}")
+    for name, spec in specs:
+        registry.register(name, spec)

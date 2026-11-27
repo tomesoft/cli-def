@@ -1,6 +1,7 @@
 # tests/cli_def/runtime/spec_type_support_test.py
 import pytest
 from pathlib import Path
+from typing import Any
 
 from cli_def.core.parser import CliDefParser
 from cli_def.core.resolver import CliDefResolver
@@ -10,6 +11,11 @@ from cli_def.core.models import (
     reset_spec_type_registry,
 )
 from cli_def.runtime import (
+    CliHandlerResult,
+    CliHandlerResultKind,
+    CliRunner,
+    default_pre_dispatch_hook,
+    empty_pre_dispatch_hook,
     validate_argument_spec_types,
     transform_argument_values,
     CliEvent,
@@ -211,3 +217,278 @@ def test_validate_with_unknown_spec_type():
     # Should create error for unknown spec_type
     errors = validate_argument_spec_types(event, registry)
     assert "text" in errors
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mode", ["strict", "permissive"])
+def test_default_pre_dispatch_hook_validates_before_handler(backend, mode):
+    if backend == "click":
+        pytest.importorskip("click")
+
+    class AppPathSpec:
+        def validate(self, value):
+            if not isinstance(value, str) or not value.startswith("/"):
+                raise ValueError("expected an absolute app path")
+            return value.upper()
+
+        def describe(self):
+            return "Application path"
+
+    get_spec_type_registry().register("app_path", AppPathSpec())
+    raw = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Demo"
+
+[cli.search]
+args = [
+  {key = "where", option = "--where", spec_type = "app_path"},
+  {key = "ignore", option = "--ignore", spec_type = "app_path"},
+]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(dict(event.params))
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       spec_type_mode=mode)
+    result = runner.run(["search", "--where", "/here", "--ignore", "/there"])
+    assert result.exit_code == 0
+    assert seen == [{"where": "/here", "ignore": "/there"}]
+
+    result = runner.run(["search", "--where", "bad", "--ignore", "also-bad"])
+    assert result.exit_code == 1
+    assert result.results[0].kind == CliHandlerResultKind.FAILED
+    message = result.results[0].message
+    assert message is not None
+    assert "where: expected an absolute app path" in message
+    assert "ignore: expected an absolute app path" in message
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_unregistered_type_depends_on_validation_mode(backend, caplog):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Demo"
+args = [{key = "path", spec_type = "unregistered"}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["path"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend)
+    assert runner.run(["value"]).exit_code == 0
+    assert "Skipping validation for path: unknown spec type 'unregistered'" in caplog.text
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       spec_type_mode="strict")
+    result = runner.run(["value"])
+    assert result.exit_code == 1
+    message = result.results[0].message
+    assert message is not None
+    assert "Unknown spec type: 'unregistered'" in message
+    assert seen == ["value"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_toml_regex_spec_validates_options_and_bound_values(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.identifier]
+regex_pattern = '[a-zA-Z][a-zA-Z0-9]*'
+
+[cli]
+key = "Demo"
+
+[cli.search]
+args = [
+  {key = "where", option = "--where", dest = "target", spec_type = "identifier"},
+  {key = "ignore", option = "--ignore", spec_type = "identifier"},
+]
+
+[cli.fixed]
+args = [{key = "where", spec_type = "identifier"}]
+bind = {where = "bad-value"}
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params)
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       pre_dispatch_hook=default_pre_dispatch_hook)
+    assert runner.run(["search", "--where", "A12"]).exit_code == 0
+    assert runner.run(["search"]).exit_code == 0
+    invalid = runner.run(["search", "--where", "valid!"])
+    assert invalid.exit_code == 1
+    message = invalid.results[0].message
+    assert message is not None
+    assert "where:" in message
+    assert runner.run(["search", "--ignore", "12bad"]).exit_code == 1
+    assert runner.run(["fixed"]).exit_code == 1
+    assert len(seen) == 2
+    no_hook = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                        pre_dispatch_hook=empty_pre_dispatch_hook, spec_type_mode="strict")
+    assert no_hook.run(["search", "--where", "valid!"]).exit_code == 0
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_toml_regex_spec_validates_each_multiple_value(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.identifier]
+regex_pattern = '[a-z]+'
+[cli]
+key = "Demo"
+args = [{key = "names", option = "--names", mult = 2, spec_type = "identifier"}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params)
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       pre_dispatch_hook=default_pre_dispatch_hook)
+    assert runner.run(["--names", "one", "two"]).exit_code == 0
+    assert runner.run([]).exit_code == 0
+    assert runner.run(["--names", "one", "Bad"]).exit_code == 1
+    assert len(seen) == 2
+
+
+def test_toml_spec_conflicting_with_registry_is_rejected():
+    get_spec_type_registry().register("identifier", UppercaseSpec())
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.identifier]
+regex_pattern = '[a-z]+'
+[cli]
+key = "Demo"
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event),
+                       pre_dispatch_hook=default_pre_dispatch_hook)
+    result = runner.run([])
+    assert result.exit_code == 1
+    message = result.results[0].message
+    assert message is not None
+    assert "Duplicate spec type: 'identifier'" in message
+    assert seen == []
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_included_regex_spec_is_available_to_the_hook(backend, tmp_path):
+    if backend == "click":
+        pytest.importorskip("click")
+    (tmp_path / "types.toml").write_text(
+        "[spec_types.word]\nregex_pattern = '[a-z]+'\n", encoding="utf-8"
+    )
+    source = tmp_path / "cli.toml"
+    source.write_text("""
+[cli]
+key = "Demo"
+include = ["types.toml"]
+args = [{key = "word", spec_type = "word"}]
+""", encoding="utf-8")
+    raw = CliDefParser().parse_from_toml(source)
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["word"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       pre_dispatch_hook=default_pre_dispatch_hook)
+    assert runner.run(["good"]).exit_code == 0
+    assert runner.run(["Bad"]).exit_code == 1
+    assert seen == ["good"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mode", ["strict", "permissive"])
+def test_automatic_validation_checks_known_types_in_both_modes(backend, mode):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.identifier]
+regex_pattern = '[a-z]+'
+[cli]
+key = "Demo"
+args = [{key = "name", option = "--name", spec_type = "identifier"}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params)
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       spec_type_mode=mode)
+    assert runner.run([]).exit_code == 0
+    assert runner.run(["--name", "valid"]).exit_code == 0
+    assert runner.run(["--name", "INVALID"]).exit_code == 1
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mult", ["?", "*"])
+def test_omitted_optional_unknown_type_is_not_validated(backend, mult, caplog):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text(f"""
+[cli]
+key = "Demo"
+args = [{{key = "name", option = "--name", spec_type = "unknown", mult = "{mult}"}}]
+""")
+    assert raw is not None
+    runner = CliRunner(raw, fallback_handler=lambda event: None,
+                       default_backend=backend, spec_type_mode="strict")
+    assert runner.run([]).exit_code == 0
+    assert "unknown spec type" not in caplog.text
+    assert runner.run(["--name", "value"]).exit_code == 1
+
+
+def test_invalid_spec_type_mode_is_rejected():
+    raw = CliDefParser().parse_from_toml_text('[cli]\nkey = "Demo"\n')
+    assert raw is not None
+    invalid_mode: Any = "free"
+    with pytest.raises(ValueError, match="Unknown spec type validation mode"):
+        CliRunner(raw, spec_type_mode=invalid_mode)
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_builtin_include_validates_at_dispatch(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Demo"
+include = ["builtin:spec_types.toml"]
+args = [{key = "name", spec_type = "ascii_identifier"}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["name"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       spec_type_mode="strict")
+    assert runner.run(["abc123"]).exit_code == 0
+    assert runner.run(["abc-123"]).exit_code == 1
+    assert seen == ["abc123"]

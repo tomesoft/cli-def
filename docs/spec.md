@@ -105,7 +105,43 @@ args = [
 The `spec_type` field enables specification-based validation and transformation of argument values.
 This allows user applications to define custom validation rules beyond basic type checking.
 
-Built-in spec types (provided by cli-def):
+Regex specifications can be declared at the top level and referenced by name:
+
+```toml
+[spec_types.identifier]
+regex_pattern = '[a-zA-Z][a-zA-Z0-9]*'
+
+[cli]
+key = "MyApp"
+args = [{key = "name", spec_type = "identifier"}]
+```
+
+Patterns use Python regular expressions and must match the entire string
+(`re.fullmatch`). Invalid patterns or specification fields fail when the TOML
+is loaded. A missing optional value is skipped and each element of a
+multiple-value argument is checked independently. Values are not transformed.
+Spec types from included files are merged by name; duplicate names are errors.
+
+The package also provides a TOML resource:
+
+```toml
+[cli]
+key = "MyApp"
+include = ["builtin:spec_types.toml"]
+```
+
+It declares `ascii_identifier` (an ASCII letter followed by ASCII letters or
+digits), `slug` (lowercase alphanumeric segments separated by single hyphens),
+`uuid` (a UUID-shaped string, without version or variant checks), `hex` (one
+or more hexadecimal characters), and `posix_path`. `posix_path` only rejects
+empty strings and NUL characters: Unicode, whitespace, newlines and backslashes
+are accepted. It does not check filesystem existence, access rights, path
+length, encoding, or platform-specific restrictions. The built-in include can
+be combined with filesystem includes, and works with TOML loaded from text.
+Unknown `builtin:` includes and duplicate specification names are errors.
+
+Built-in spec types (provided by cli-def, registered explicitly with
+`register_builtin_spec_types`):
 - `path`: File or directory path validation
 - `integer`: Integer value validation
 - `port`: Network port number validation (1-65535)
@@ -128,6 +164,22 @@ class CustomSpec:
 registry = get_spec_type_registry()
 registry.register("custom", CustomSpec())
 ```
+
+`CliRunner`, `CliSession`, and `CliDispatcher` validate before dispatch using
+the standard hook by default. In `spec_type_mode="permissive"` (the default),
+unknown spec types are skipped with a warning; in `"strict"` they are errors.
+Both modes reject invalid values of known spec types. Omitted optional values
+are skipped. A TOML definition with the same name as a registered type is an
+error when validation runs, and registering a name twice is also an error.
+
+A custom `pre_dispatch_hook` replaces the standard hook; pass
+`empty_pre_dispatch_hook` to disable it. `spec_type_mode` controls only the
+standard hook selected automatically, not a custom hook. When calling
+`validate_argument_spec_types` directly, its `mode` defaults to `"strict"`.
+Registered validators receive each present parameter value as a whole; the
+per-element rule above applies only to TOML regex specifications.
+`transform_argument_values` supports registered types, not TOML regex
+specifications.
 
 Validation is performed in the CLI handler using runtime support functions:
 

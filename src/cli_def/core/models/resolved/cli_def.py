@@ -9,6 +9,7 @@ from .executable_node import ResolvedExecutableNode
 from .argument_def import ResolvedArgumentDef
 from .command_def import ResolvedCommandDef
 from ..raw import CliDef
+from ..spec_type import RegexSpec
 
 
 # --------------------------------------------------------------------------------
@@ -35,6 +36,7 @@ class ResolvedCliDef(
 
             prompt: str|None = None,
             commands: Iterable[ResolvedCommandDef]|None = None,
+            spec_types: Mapping[str, RegexSpec]|None = None,
 
             bound_params: Mapping[str, Any]|None = None,
             extra_defs: Mapping[str, Any]|None = None,
@@ -53,6 +55,7 @@ class ResolvedCliDef(
 
         self._prompt: str|None = prompt
         self._commands: list[ResolvedCommandDef]|None = list(commands) if commands is not None else None
+        self._spec_types: dict[str, RegexSpec] = dict(spec_types) if spec_types is not None else {}
         
         # fix commands' parents
         if self._commands:
@@ -70,6 +73,10 @@ class ResolvedCliDef(
     @property
     def commands(self) -> Sequence[ResolvedCommandDef]:
         return self._commands or []
+
+    @property
+    def spec_types(self) -> Mapping[str, RegexSpec]:
+        return self._spec_types
 
 
     def iter_children(self) -> Iterator[ResolvedCliDefNode]:

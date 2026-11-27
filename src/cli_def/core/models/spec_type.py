@@ -1,7 +1,10 @@
 # cli_def/core/models/spec_type.py
 from __future__ import annotations
-from typing import Any, Protocol, Callable, Dict, Optional
+from typing import Any, Protocol, Callable, Dict, Optional, Literal
 from abc import ABC, abstractmethod
+import re
+
+SpecTypeValidationMode = Literal["strict", "permissive"]
 
 
 # --------------------------------------------------------------------------------
@@ -36,6 +39,26 @@ class SpecType(Protocol):
         ...
 
 
+class RegexSpec:
+    """A specification that matches an entire string against a regex."""
+
+    def __init__(self, name: str, pattern: str):
+        self.name = name
+        self.pattern = pattern
+        try:
+            self._regex = re.compile(pattern)
+        except re.error as exc:
+            raise ValueError(f"Invalid regex_pattern for spec type {name!r}: {exc}") from exc
+
+    def validate(self, value: Any) -> str:
+        if not isinstance(value, str) or self._regex.fullmatch(value) is None:
+            raise ValueError(f"Expected a string matching {self.pattern!r}")
+        return value
+
+    def describe(self) -> str:
+        return f"Matches {self.pattern!r}"
+
+
 # --------------------------------------------------------------------------------
 # SpecTypeRegistry
 # Central registry for custom spec types
@@ -54,6 +77,8 @@ class SpecTypeRegistry:
             name: Unique identifier for the spec type (e.g., 'PathSpec', 'URLSpec')
             spec_type: Implementation of SpecType protocol
         """
+        if name in self._registry:
+            raise ValueError(f"Duplicate spec type: {name!r}")
         self._registry[name] = spec_type
 
     def unregister(self, name: str) -> None:

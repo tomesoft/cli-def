@@ -12,6 +12,7 @@ except ImportError:
 
 from ..core.models.raw import CliDef
 from ..core.parser import CliDefParser
+from ..core.models.spec_type import SpecTypeValidationMode
 from .runner import CliRunner
 from .context import CliRuntimeContext
 from .result import ResultStore, ResultView, CliHandlerResult
@@ -73,12 +74,16 @@ class CliSession(CliSessionProtocol):
             cli_def_file: str|None = None,
             *,
             ctx: CliRuntimeContext|None = None,
+            pre_dispatch_hook: Callable[[CliEvent], None]|None = None,
+            spec_type_mode: SpecTypeValidationMode = "permissive",
             ):
         self.cli_def: CliDef = cli_def
         self.fallback_handler: Callable[[CliEvent], CliHandlerResult|None]|None = fallback_handler
         self.profile = profile
         self._cli_def_file = cli_def_file
         self.runtime_ctx = ctx
+        self.pre_dispatch_hook = pre_dispatch_hook
+        self.spec_type_mode: SpecTypeValidationMode = spec_type_mode
 
         self._result_store = ResultStore()
 
@@ -93,6 +98,8 @@ class CliSession(CliSessionProtocol):
             self.cli_def,
             fallback_handler=self.fallback_handler,
             session=self,
+            pre_dispatch_hook=self.pre_dispatch_hook,
+            spec_type_mode=self.spec_type_mode,
         )
 
     def _make_prog_name(self) -> str:

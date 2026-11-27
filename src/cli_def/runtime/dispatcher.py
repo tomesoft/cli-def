@@ -4,6 +4,7 @@ from typing import Callable, Mapping, Any, Sequence, Iterable
 import importlib
 import argparse
 import logging
+from functools import partial
 
 from .event import CliEvent
 from ..core.models import (
@@ -12,10 +13,16 @@ from ..core.models import (
     ResolvedCommandDef,
     MultDef,
 )
+from ..core.models.spec_type import SpecTypeValidationMode
 
 from .handler_support import get_registered_handler
 from .context import CliRuntimeContext
 from .result import CliHandlerResult
+
+
+class PreDispatchError(Exception):
+    """Abort dispatch with a user-visible error."""
+
 
 # --------------------------------------------------------------------------------
 # Dispatcher class
@@ -28,11 +35,19 @@ class CliDispatcher:
             fallback_handler: Callable[[CliEvent], CliHandlerResult|None]|Any = None,
             *,
             dry_run_handler: Callable[[CliEvent], CliHandlerResult|None]|Any = None,
+            pre_dispatch_hook: Callable[[CliEvent], None]|None = None,
+            spec_type_mode: SpecTypeValidationMode = "permissive",
         ):
+        if spec_type_mode not in ("strict", "permissive"):
+            raise ValueError(f"Unknown spec type validation mode: {spec_type_mode!r}")
+        if pre_dispatch_hook is None:
+            from .spec_type_support import default_pre_dispatch_hook
+            pre_dispatch_hook = partial(default_pre_dispatch_hook, mode=spec_type_mode)
         self.cli_def : ResolvedCliDef = cli_def
         self.fallback_handler : Callable[[CliEvent], Any] = fallback_handler or type(self)._default_fallback_handler
         self._handler_cache: dict[str, Callable] = {}
         self._dry_run_handler = dry_run_handler
+        self._pre_dispatch_hook = pre_dispatch_hook
         self._pre_load_entrypoints()
 
     @staticmethod
@@ -60,12 +75,7 @@ class CliDispatcher:
             ctx: CliRuntimeContext|None = None,
             ) -> Any: # args: argparse.Namespace
         event = self._build_event(args, extra_args=extra_args, ctx=ctx)
-        if self._dry_run_handler:
-            handler = self._dry_run_handler
-        else:
-            handler = self._resolve_handler(event.command) or self.fallback_handler
-        result = handler(event)
-        return self.normalize_result(result, event)
+        return self._dispatch_event(event)
 
 
     # called via click binder
@@ -90,12 +100,23 @@ class CliDispatcher:
             extra_args=extra_args,
             ctx=ctx,
         )
+        return self._dispatch_event(event)
+
+
+    def _dispatch_event(self, event: CliEvent) -> CliHandlerResult:
+        if self._pre_dispatch_hook is not None:
+            try:
+                self._pre_dispatch_hook(event)
+            except PreDispatchError as exc:
+                message = str(exc) or "Pre-dispatch hook rejected the command"
+                logging.error("%s: %s", event.command.defpath, message)
+                return CliHandlerResult.make_error(event, message)
+
         if self._dry_run_handler:
             handler = self._dry_run_handler
         else:
             handler = self._resolve_handler(event.command) or self.fallback_handler
-        result =  handler(event)
-        #print(f"@@@@@ result = {result!r}")
+        result = handler(event)
         return self.normalize_result(result, event)
 
 

@@ -133,3 +133,16 @@ def test_register_builtin_spec_types():
     
     result = registry.validate("port", "8080")
     assert result == 8080
+
+
+def test_builtin_registration_rejects_duplicate_without_partial_registration():
+    registry = SpecTypeRegistry()
+    existing = PortSpec()
+    registry.register("port", existing)
+
+    with pytest.raises(ValueError, match="Duplicate spec type: 'port'"):
+        register_builtin_spec_types(registry)
+
+    assert registry.get("port") is existing
+    assert not registry.has("path")
+    assert not registry.has("integer")

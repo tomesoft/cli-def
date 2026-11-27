@@ -121,14 +121,14 @@ def test_global_spec_type_registry():
 
 
 def test_spec_type_registry_duplicate_registration():
-    """Test that registering the same name twice overwrites"""
+    """Duplicate registrations must not replace the existing validator."""
     registry = SpecTypeRegistry()
     
     spec1 = SimpleSpec()
     spec2 = SimpleSpec()
     
     registry.register("MySpec", spec1)
-    registry.register("MySpec", spec2)
+    with pytest.raises(ValueError, match="Duplicate spec type"):
+        registry.register("MySpec", spec2)
     
-    # Should have the second one
-    assert registry.get("MySpec") is spec2
+    assert registry.get("MySpec") is spec1

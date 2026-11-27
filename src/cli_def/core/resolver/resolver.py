@@ -1,7 +1,10 @@
 # cli_def/core/resolver/resolver.py
 from __future__ import annotations
 from typing import Mapping, Any, Sequence
+from copy import copy
+from importlib import resources
 import logging
+import tomllib
 
 from ..models.raw import (
     CliDefNode,
@@ -31,30 +34,55 @@ class CliDefResolver:
 
         if not cli_def.include:
             return cli_def
-        
-        if not cli_def.source:
-            logging.warning("Could not resolve includes due to no source specified.")
-            return cli_def
 
-        basepath = cli_def.source.parent
-        logging.debug(f"@@@@ include base path = {basepath}")
-        paths = []
-        for file in cli_def.include:
-            path = basepath / file
-            logging.debug(f"@@@@ include path = {path}")
-            if not path.exists():
-                logging.warning(f"Could not resolve include: file not found: {path}")
-                continue
-            if path == cli_def.source:
-                continue
-            paths.append(path)
-
-        paths.append(cli_def.source)
         parser = CliDefParser()
-        cli_def_merged = parser.parse_from_tomls(paths)
-        if cli_def_merged is None:
-            logging.warning("Could not merge includes")
-        return cli_def_merged or cli_def
+        builtin_specs = {}
+        local_includes = []
+        for include in cli_def.include:
+            if include.startswith("builtin:"):
+                if include != "builtin:spec_types.toml":
+                    raise ValueError(f"Unknown builtin include: {include!r}")
+                resource = resources.files("cli_def").joinpath("resources", "spec_types.toml")
+                with resource.open("rb") as file:
+                    mapping = tomllib.load(file)
+                specs = parser.parse_spec_types(mapping.get("spec_types", {}))
+                for name, spec in specs.items():
+                    if name in builtin_specs:
+                        raise ValueError(f"Duplicate spec type: {name!r} in {include}")
+                    builtin_specs[name] = spec
+            else:
+                local_includes.append(include)
+
+        paths = []
+        if local_includes and cli_def.source is None:
+            logging.warning("Could not resolve local includes due to no source specified.")
+        elif local_includes and cli_def.source is not None:
+            basepath = cli_def.source.parent
+            logging.debug(f"@@@@ include base path = {basepath}")
+            for file in local_includes:
+                path = basepath / file
+                logging.debug(f"@@@@ include path = {path}")
+                if not path.exists():
+                    logging.warning(f"Could not resolve include: file not found: {path}")
+                    continue
+                if path == cli_def.source:
+                    continue
+                paths.append(path)
+
+            paths.append(cli_def.source)
+            cli_def_merged = parser.parse_from_tomls(paths)
+            if cli_def_merged is None:
+                logging.warning("Could not merge includes")
+            else:
+                cli_def = cli_def_merged
+
+        if builtin_specs:
+            for name in builtin_specs:
+                if name in cli_def.spec_types:
+                    raise ValueError(f"Duplicate spec type: {name!r} in builtin include")
+            cli_def = copy(cli_def)
+            cli_def._spec_types = {**cli_def.spec_types, **builtin_specs}
+        return cli_def
 
 
 
@@ -100,6 +128,7 @@ class CliDefResolver:
             bound_params=tmp_cliDef.bind,
             group=tmp_cliDef.group,
             prompt=tmp_cliDef.prompt,
+            spec_types=cli_def.spec_types,
         )
 
         return resolved_cliDef

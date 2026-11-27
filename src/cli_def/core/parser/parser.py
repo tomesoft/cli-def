@@ -12,6 +12,7 @@ from ..models import (
     ArgumentDef,
     MultDef,
 )
+from ..models.spec_type import RegexSpec
 
 from ...basic.basic_types import PathLike
 
@@ -34,16 +35,24 @@ class CliDefParser:
 
     def parse_from_tomls(self, path_to_toml_files: Iterable[PathLike]) -> CliDef | None:
         merged_items = {}
+        merged_spec_types: dict[str, Any] = {}
         for file in path_to_toml_files:
             with open(file, "rb") as file:
                 mapping = tomllib.load(file)
+            spec_types = mapping.get("spec_types", {})
+            if not isinstance(spec_types, Mapping):
+                raise ValueError(f"spec_types must be a table in {file}")
+            for name, spec in spec_types.items():
+                if name in merged_spec_types:
+                    raise ValueError(f"Duplicate spec type: {name!r} in {file}")
+                merged_spec_types[name] = spec
             if "cli" in mapping:
                 merged_items.update(
                     {k:v for k, v in mapping["cli"].items()}
                 )
                 # print(f"@@@@ merged: {merged_items}")
         if merged_items:
-            mapping = {"cli": merged_items}
+            mapping = {"cli": merged_items, "spec_types": merged_spec_types}
             cli_def = self.parse_from_mapping(mapping)
             return cli_def
         return None
@@ -66,6 +75,7 @@ class CliDefParser:
         known, remaining = CliDef.split_mapping(cli_def_mapping)
         # 1) apply known fields
         cliDef = CliDef(**known)
+        cliDef._spec_types = self.parse_spec_types(mapping.get("spec_types", {}))
 
         # 2) apply remainings
         argDefs:Iterable[ArgumentDef] = []
@@ -89,6 +99,22 @@ class CliDefParser:
             cmdDef._parent = cliDef
         cliDef._commands = commandDefs
         return cliDef
+
+
+    def parse_spec_types(self, definitions: Any) -> dict[str, RegexSpec]:
+        if not isinstance(definitions, Mapping):
+            raise ValueError("spec_types must be a table")
+        result: dict[str, RegexSpec] = {}
+        for name, definition in definitions.items():
+            if not isinstance(name, str) or not name:
+                raise ValueError("spec type names must be non-empty strings")
+            if not isinstance(definition, Mapping) or set(definition) != {"regex_pattern"}:
+                raise ValueError(f"spec type {name!r} must contain only regex_pattern")
+            pattern = definition["regex_pattern"]
+            if not isinstance(pattern, str):
+                raise ValueError(f"regex_pattern for spec type {name!r} must be a string")
+            result[name] = RegexSpec(name, pattern)
+        return result
 
 
     def parse_cli_argument_defs(self, key: str, mappings: Iterable[Mapping[str, Any]]) -> Iterable[ArgumentDef]:

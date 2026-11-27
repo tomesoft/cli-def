@@ -4,19 +4,25 @@ Support for spec_type validation in runtime execution.
 This module provides hooks for CliDispatcher and other runtime components.
 """
 from __future__ import annotations
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 import logging
 
 from ..core.models import (
     ResolvedArgumentDef,
+    ResolvedCliDef,
+    ResolvedCliDefNode,
     get_spec_type_registry,
 )
+from ..core.models.spec_type import RegexSpec, SpecTypeValidationMode
+from .dispatcher import PreDispatchError
 from .event import CliEvent
 
 
 def validate_argument_spec_types(
     event: CliEvent,
     registry_override: Optional[Any] = None,
+    *,
+    mode: SpecTypeValidationMode = "strict",
 ) -> dict[str, str]:
     """
     Validate argument values against their spec_type definitions.
@@ -24,30 +30,66 @@ def validate_argument_spec_types(
     Args:
         event: The CLI event containing parameters to validate
         registry_override: Optional custom SpecTypeRegistry (defaults to global)
+        mode: Whether to reject or warn about unregistered spec types
     
     Returns:
         Dictionary mapping parameter keys to error messages (empty if no errors)
     """
-    registry = registry_override or get_spec_type_registry()
+    if mode not in ("strict", "permissive"):
+        raise ValueError(f"Unknown spec type validation mode: {mode!r}")
+    registry = registry_override if registry_override is not None else get_spec_type_registry()
     errors: dict[str, str] = {}
     
     command = event.command
     if command is None:
         return errors
+
+    node = command
+    while isinstance(node, ResolvedCliDefNode) and node.parent is not None:
+        node = node.parent
+    spec_types = node.spec_types if isinstance(node, ResolvedCliDef) else {}
+    for name in spec_types:
+        if registry.has(name):
+            raise ValueError(f"Duplicate spec type: {name!r} in TOML and registry")
     
     for arg_def in command.arguments:
         if arg_def.spec_type is None:
             continue
         
         param_key = arg_def.key
-        if param_key not in event.params:
+        value_key = param_key
+        if value_key not in event.params and isinstance(arg_def, ResolvedArgumentDef):
+            value_key = arg_def.get_dest() or param_key
+        if value_key not in event.params:
             continue
         
-        param_value = event.params[param_key]
+        param_value = event.params[value_key]
+        if (param_value is None and isinstance(arg_def, ResolvedArgumentDef)
+                and not arg_def.has_bound_value
+                and (not arg_def.is_positional or arg_def.mult.lower == 0)):
+            continue
+        if (isinstance(arg_def, ResolvedArgumentDef) and not arg_def.has_bound_value
+                and arg_def.mult.lower == 0 and isinstance(param_value, (list, tuple))
+                and not param_value):
+            continue
         
         try:
-            # Validate the value using the registered spec_type
-            registry.validate(arg_def.spec_type, param_value)
+            spec = spec_types.get(arg_def.spec_type)
+            if isinstance(spec, RegexSpec):
+                if isinstance(param_value, (list, tuple)) and arg_def.mult.upper != 1:
+                    for value in param_value:
+                        spec.validate(value)
+                else:
+                    spec.validate(param_value)
+            elif registry.has(arg_def.spec_type):
+                registry.validate(arg_def.spec_type, param_value)
+            elif mode == "strict":
+                raise ValueError(f"Unknown spec type: {arg_def.spec_type!r}")
+            else:
+                logging.warning(
+                    "Skipping validation for %s: unknown spec type %r",
+                    param_key, arg_def.spec_type,
+                )
         except ValueError as e:
             error_msg = str(e)
             errors[param_key] = error_msg
@@ -57,6 +99,23 @@ def validate_argument_spec_types(
             )
     
     return errors
+
+
+def default_pre_dispatch_hook(
+    event: CliEvent, *, mode: SpecTypeValidationMode = "permissive"
+) -> None:
+    """Reject dispatch when spec_type validation reports errors."""
+    try:
+        errors = validate_argument_spec_types(event, mode=mode)
+    except ValueError as exc:
+        raise PreDispatchError(str(exc)) from exc
+    if errors:
+        message = "; ".join(f"{key}: {error}" for key, error in errors.items())
+        raise PreDispatchError(f"spec_type validation failed: {message}")
+
+
+def empty_pre_dispatch_hook(_event: CliEvent) -> None:
+    """Disable the default pre-dispatch validation."""
 
 
 def transform_argument_values(

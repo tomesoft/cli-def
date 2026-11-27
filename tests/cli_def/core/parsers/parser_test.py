@@ -5,6 +5,7 @@ from pathlib import Path
 from cli_def.core.parser import (
     CliDefParser,
 )
+from cli_def.core.resolver import CliDefResolver
 from cli_def.core.models import (
     CliDef,
     MultDef,
@@ -48,6 +49,124 @@ def include_base_cli_def_path():
 @fixture
 def include_base_cmd_cli_def_path():
     return data_path() / "cli_def_include_base_cmd.toml"
+
+@pytest.mark.parametrize("definition, error", [
+    ('regex_pattern = "["', "Invalid regex_pattern"),
+    ("regex_pattern = 42", "must be a string"),
+    ('choices = ["a"]', "must contain only regex_pattern"),
+])
+def test_invalid_spec_type_definition_is_rejected(definition, error):
+    source = f'[cli]\nkey = "Demo"\n[spec_types.identifier]\n{definition}\n'
+    with pytest.raises(ValueError, match=error):
+        CliDefParser().parse_from_toml_text(source)
+
+
+def test_spec_types_are_merged_across_includes_and_resolved(tmp_path):
+    (tmp_path / "types.toml").write_text(
+        "[spec_types.identifier]\nregex_pattern = '[a-z]+'\n", encoding="utf-8"
+    )
+    source = tmp_path / "cli.toml"
+    source.write_text("""
+[cli]
+key = "Demo"
+include = ["types.toml"]
+[spec_types.number]
+regex_pattern = '[0-9]+'
+""", encoding="utf-8")
+    raw = CliDefParser().parse_from_toml(source)
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    assert set(resolved.spec_types) == {"identifier", "number"}
+    assert resolved.spec_types["identifier"].validate("abc") == "abc"
+
+
+def test_duplicate_spec_types_in_includes_are_rejected(tmp_path):
+    (tmp_path / "types.toml").write_text(
+        "[spec_types.identifier]\nregex_pattern = '[a-z]+'\n", encoding="utf-8"
+    )
+    source = tmp_path / "cli.toml"
+    source.write_text("""
+[cli]
+key = "Demo"
+include = ["types.toml"]
+[spec_types.identifier]
+regex_pattern = '[A-Z]+'
+""", encoding="utf-8")
+    raw = CliDefParser().parse_from_toml(source)
+    assert raw is not None
+    with pytest.raises(ValueError, match="Duplicate spec type: 'identifier'"):
+        CliDefResolver().resolve(raw)
+
+
+@pytest.mark.parametrize(("name", "valid", "invalid"), [
+    ("ascii_identifier", ["A", "Ab12"], ["", "_name", "é"]),
+    ("slug", ["hello", "one-23"], ["-a", "a-", "a--b", "Hello"]),
+    ("uuid", ["123e4567-e89b-12d3-a456-426614174000",
+              "123E4567-E89B-12D3-A456-426614174000"],
+     ["123e4567-e89b-12d3-a456-42661417400", "x23e4567-e89b-12d3-a456-426614174000"]),
+    ("hex", ["0", "aB09"], ["", "0x12", "gh"]),
+    ("posix_path", ["/", ".", "資料/名前", "spaces /line\nbreak", "a\\b"],
+     ["", "a\x00b"]),
+])
+def test_builtin_spec_types_from_text(name, valid, invalid):
+    raw = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Demo"
+include = ["builtin:spec_types.toml"]
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    spec = resolved.spec_types[name]
+    for value in valid:
+        assert spec.validate(value) == value
+    for value in invalid:
+        with pytest.raises(ValueError):
+            spec.validate(value)
+    assert raw.spec_types == {}
+
+
+def test_builtin_include_merges_with_local_include(tmp_path):
+    (tmp_path / "custom.toml").write_text(
+        "[spec_types.custom]\nregex_pattern = '[0-9]+'\n", encoding="utf-8"
+    )
+    source = tmp_path / "cli.toml"
+    source.write_text("""
+[cli]
+key = "Demo"
+include = ["builtin:spec_types.toml", "custom.toml"]
+""", encoding="utf-8")
+    raw = CliDefParser().parse_from_toml(source)
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    assert resolved.spec_types["ascii_identifier"].validate("A1") == "A1"
+    assert resolved.spec_types["custom"].validate("12") == "12"
+
+
+@pytest.mark.parametrize("includes", [
+    '["builtin:spec_types.toml", "builtin:spec_types.toml"]',
+    '["builtin:spec_types.toml", "custom.toml"]',
+])
+def test_builtin_include_rejects_duplicate_types(tmp_path, includes):
+    (tmp_path / "custom.toml").write_text(
+        "[spec_types.slug]\nregex_pattern = '[a-z]+'\n", encoding="utf-8"
+    )
+    source = tmp_path / "cli.toml"
+    source.write_text(f'[cli]\nkey = "Demo"\ninclude = {includes}\n', encoding="utf-8")
+    raw = CliDefParser().parse_from_toml(source)
+    assert raw is not None
+    with pytest.raises(ValueError, match="Duplicate spec type"):
+        CliDefResolver().resolve(raw)
+
+
+def test_unknown_builtin_include_fails():
+    raw = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Demo"
+include = ["builtin:missing.toml"]
+""")
+    assert raw is not None
+    with pytest.raises(ValueError, match="Unknown builtin include"):
+        CliDefResolver().resolve(raw)
 
 
 def test_cli_def_parser_minimum(minimum_cli_def_path):

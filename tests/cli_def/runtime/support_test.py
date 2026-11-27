@@ -167,6 +167,35 @@ def test_session_reload_builtins_modes_and_eval(tmp_path):
     assert session.pop_repl_mode()
 
 
+def test_session_keeps_pre_dispatch_hook_after_reload():
+    cli_def = load_minimum()
+    seen = []
+    session = CliSession(cli_def, fallback_handler=lambda event: None,
+                         pre_dispatch_hook=lambda event: seen.append(event.command.key))
+
+    assert session.execute_line("").exit_code == 0
+    assert session.reload_from_text('[cli]\nkey = "Reloaded"\n')
+    assert session.execute_line("").exit_code == 0
+    assert seen == ["MinimumCLI", "Reloaded"]
+
+
+def test_session_keeps_strict_spec_type_mode_after_reload():
+    cli_def = load_minimum()
+    session = CliSession(cli_def, fallback_handler=lambda event: None,
+                         spec_type_mode="strict")
+    source = """
+[cli]
+key = "Reloaded"
+args = [{key = "name", spec_type = "unknown"}]
+"""
+    assert session.reload_from_text(source)
+    result = session.execute_line("value")
+    assert result.exit_code == 1
+    message = result.results[0].message
+    assert message is not None
+    assert "Unknown spec type: 'unknown'" in message
+
+
 def test_repl_runs_command_and_exposes_results_to_eval(monkeypatch, capsys):
     from pathlib import Path
 
