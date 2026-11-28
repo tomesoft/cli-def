@@ -1,5 +1,6 @@
 # tests/cli_def/runtime/spec_type_support_test.py
 import pytest
+import os
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ from cli_def.runtime import (
     CliHandlerResult,
     CliHandlerResultKind,
     CliRunner,
+    PreDispatchError,
     default_pre_dispatch_hook,
     empty_pre_dispatch_hook,
     validate_argument_spec_types,
@@ -631,6 +633,177 @@ bind = {number = 0}
 
 
 @pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mode", ["strict", "permissive"])
+@pytest.mark.parametrize(("kind", "file_valid", "directory_valid"), [
+    (None, True, True),
+    ("file", True, False),
+    ("directory", False, True),
+])
+def test_existing_path_checks_kind_and_relative_paths(
+        backend, mode, kind, file_valid, directory_valid, tmp_path, monkeypatch):
+    if backend == "click":
+        pytest.importorskip("click")
+    (tmp_path / "input.txt").write_text("data", encoding="utf-8")
+    (tmp_path / "folder").mkdir()
+    monkeypatch.chdir(tmp_path)
+    kind_field = f'kind = "{kind}"' if kind else ""
+    raw = CliDefParser().parse_from_toml_text(f"""
+[spec_types.path]
+base_type = "posix_path"
+exists = true
+{kind_field}
+[cli]
+key = "Demo"
+args = [{{key = "path", option = "--path", spec_type = "path"}}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["path"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       spec_type_mode=mode)
+    assert runner.run(["--path", "input.txt"]).exit_code == (0 if file_valid else 1)
+    assert runner.run(["--path", "folder"]).exit_code == (0 if directory_valid else 1)
+    assert runner.run(["--path", "missing"]).exit_code == 1
+    assert runner.run([]).exit_code == 0
+    assert seen == (["input.txt"] if file_valid else []) + (
+        ["folder"] if directory_valid else []
+    ) + [None]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symbolic links are required")
+def test_existing_path_follows_symlinks_and_rejects_broken_links(tmp_path):
+    file_path = tmp_path / "input.txt"
+    file_path.write_text("data", encoding="utf-8")
+    directory = tmp_path / "folder"
+    directory.mkdir()
+    file_link = tmp_path / "file-link"
+    directory_link = tmp_path / "directory-link"
+    broken_link = tmp_path / "broken-link"
+    file_link.symlink_to(file_path)
+    directory_link.symlink_to(directory, target_is_directory=True)
+    broken_link.symlink_to(tmp_path / "missing")
+
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.file]
+base_type = "posix_path"
+exists = true
+kind = "file"
+[spec_types.directory]
+base_type = "posix_path"
+exists = true
+kind = "directory"
+[cli]
+key = "Demo"
+""")
+    assert raw is not None
+    validators = CliDefResolver().resolve(raw).spec_type_validators
+    assert validators["file"].validate(str(file_link)) == str(file_link)
+    assert validators["directory"].validate(str(directory_link)) == str(directory_link)
+    for path in (directory_link, broken_link):
+        with pytest.raises(ValueError):
+            validators["file"].validate(str(path))
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFO is required")
+def test_existing_path_excludes_special_files(tmp_path):
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.path]
+base_type = "posix_path"
+exists = true
+[cli]
+key = "Demo"
+""")
+    assert raw is not None
+    validator = CliDefResolver().resolve(raw).spec_type_validators["path"]
+    with pytest.raises(ValueError, match="file or directory"):
+        validator.validate(str(fifo))
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_existing_path_multiple_values_and_hook_disable(backend, tmp_path):
+    if backend == "click":
+        pytest.importorskip("click")
+    file_path = tmp_path / "input.txt"
+    file_path.write_text("data", encoding="utf-8")
+    missing = str(tmp_path / "missing")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.file]
+base_type = "posix_path"
+exists = true
+kind = "file"
+[cli]
+key = "Demo"
+args = [{key = "paths", option = "--paths", spec_type = "file", mult = 2}]
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["paths"]),
+                       default_backend=backend)
+    assert runner.run(["--paths", str(file_path), str(file_path)]).exit_code == 0
+    assert runner.run(["--paths", str(file_path), missing]).exit_code == 1
+    assert len(seen) == 1
+    no_hook = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["paths"]),
+                        default_backend=backend, pre_dispatch_hook=empty_pre_dispatch_hook)
+    assert no_hook.run(["--paths", str(file_path), missing]).exit_code == 0
+    assert list(seen[1]) == [str(file_path), missing]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_existing_path_validates_default_and_bound_values(backend, tmp_path, monkeypatch):
+    if backend == "click":
+        pytest.importorskip("click")
+    (tmp_path / "input.txt").write_text("data", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.file]
+base_type = "posix_path"
+exists = true
+kind = "file"
+[cli]
+key = "Demo"
+[cli.defaulted]
+args = [{key = "path", option = "--path", spec_type = "file", default = "missing"}]
+[cli.bound]
+args = [{key = "path", spec_type = "file"}]
+bind = {path = "input.txt"}
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["path"]),
+                       default_backend=backend)
+    assert runner.run(["defaulted"]).exit_code == 1
+    assert runner.run(["bound"]).exit_code == 0
+    assert runner.run(["defaulted", "--path", "input.txt"]).exit_code == 0
+    assert seen == ["input.txt", "input.txt"]
+
+
+def test_existing_path_rejects_invalid_values_and_surfaces_stat_errors(tmp_path):
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.path]
+base_type = "posix_path"
+exists = true
+[cli]
+key = "Demo"
+""")
+    assert raw is not None
+    validator = CliDefResolver().resolve(raw).spec_type_validators["path"]
+    for value in ("", "a\x00b", None, 1):
+        with pytest.raises(ValueError, match="path string"):
+            validator.validate(value)
+    missing = str(tmp_path / "missing")
+    with pytest.raises(ValueError, match="Cannot access path") as error:
+        validator.validate(missing)
+    assert missing in str(error.value)
+    assert isinstance(error.value.__cause__, FileNotFoundError)
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
 def test_choice_spec_multiple_values_and_optional_omission(backend):
     if backend == "click":
         pytest.importorskip("click")
@@ -740,6 +913,68 @@ args = [{key = "names", option = "--names", mult = 2, spec_type = "identifier"}]
     assert runner.run([]).exit_code == 0
     assert runner.run(["--names", "one", "Bad"]).exit_code == 1
     assert len(seen) == 2
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_alias_runs_inherited_validation_before_custom_hook(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.identifier]
+regex_pattern = '[a-z]+'
+[spec_types.my_identifier]
+extends = "identifier"
+[cli]
+key = "Demo"
+args = [{key = "name", spec_type = "my_identifier"}]
+""")
+    assert raw is not None
+    seen = []
+
+    def hook(event):
+        default_pre_dispatch_hook(event, mode="strict")
+        assert event.command is not None
+        spec = event.command.arguments[0].spec_type
+        assert spec is not None
+        seen.append((spec.key, event.params["name"]))
+        if event.params["name"] == "reserved":
+            raise PreDispatchError("reserved name")
+
+    handled = []
+    runner = CliRunner(raw, fallback_handler=lambda event: handled.append(event.params["name"]),
+                       default_backend=backend, pre_dispatch_hook=hook)
+    assert runner.run(["abc"]).exit_code == 0
+    assert runner.run(["ABC"]).exit_code == 1
+    assert runner.run(["reserved"]).exit_code == 1
+    assert seen == [("my_identifier", "abc"), ("my_identifier", "reserved")]
+    assert handled == ["abc"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_numeric_choice_alias_keeps_backend_validation(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.numbers]
+base_type = "num"
+choices = [1, 2, 3]
+[spec_types.my_numbers]
+extends = "numbers"
+[cli]
+key = "Demo"
+args = [{key = "number", option = "--number", spec_type = "my_numbers", choices = [1, 2]}]
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["number"]),
+                       default_backend=backend, pre_dispatch_hook=empty_pre_dispatch_hook)
+    assert runner.run(["--number", "01"]).exit_code == 0
+    if backend == "argparse":
+        with pytest.raises(SystemExit):
+            runner.run(["--number", "3"])
+    else:
+        assert runner.run(["--number", "3"]).exit_code != 0
+    assert seen == ["01"]
 
 
 def test_toml_spec_conflicting_with_registry_is_rejected():

@@ -1,8 +1,11 @@
 # cli_def/core/models/spec_type.py
 from __future__ import annotations
-from typing import Any, Protocol, Callable, Dict, Optional, Literal, Iterable, Iterator
+from typing import Any, Protocol, Callable, Dict, Optional, Literal, Iterable, Iterator, Mapping
 from abc import ABC, abstractmethod
+from dataclasses import replace
+import os
 import re
+import stat
 
 from .common.spec_type_def import SpecTypeDef as SpecTypeDef
 from .builtin_spec_types import ChoiceSpec
@@ -132,14 +135,90 @@ class IntegerRangeSpec:
         return f"an integer between {self.minimum} and {self.maximum} (inclusive)"
 
 
+class ExistingPosixPathSpec:
+    def __init__(self, kind: Literal["file", "directory"] | None):
+        self.kind = kind
+
+    def validate(self, value: Any) -> str:
+        if not isinstance(value, str) or not value or "\x00" in value:
+            raise ValueError("Expected a non-empty path string without NUL")
+        try:
+            mode = os.stat(value).st_mode
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"Cannot access path {value!r}: {exc}") from exc
+        if self.kind == "file":
+            matches = stat.S_ISREG(mode)
+        elif self.kind == "directory":
+            matches = stat.S_ISDIR(mode)
+        else:
+            matches = stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+        if not matches:
+            raise ValueError(f"Expected {self.describe()}: {value!r}")
+        return value
+
+    def describe(self) -> str:
+        return f"an existing {self.kind or 'file or directory'}"
+
+
+def validate_spec_type_alias(definition: SpecTypeDef) -> None:
+    if not isinstance(definition.extends, str) or not definition.extends:
+        raise ValueError(f"extends for spec type {definition.key!r} must be a non-empty string")
+    if (definition.base_type not in (None, "any") or definition.regex_pattern is not None
+            or definition.choices is not None or definition.min is not None
+            or definition.max is not None or definition.exists is not None
+            or definition.kind is not None):
+        raise ValueError(f"extends for spec type {definition.key!r} cannot be combined with other fields")
+
+
+def resolve_spec_type_definitions(definitions: Mapping[str, SpecTypeDef]) -> dict[str, SpecTypeDef]:
+    resolved: dict[str, SpecTypeDef] = {}
+    for name, definition in definitions.items():
+        if name != definition.key:
+            raise ValueError(f"Spec type key {definition.key!r} does not match mapping key {name!r}")
+        if definition.extends is not None:
+            validate_spec_type_alias(definition)
+
+    for name in definitions:
+        path: list[str] = []
+        seen: set[str] = set()
+        current = name
+        while current not in resolved:
+            if current in seen:
+                raise ValueError(f"Cyclic spec type alias: {' -> '.join(path + [current])}")
+            definition = definitions.get(current)
+            if definition is None:
+                raise ValueError(f"Unknown spec type alias target: {current!r}")
+            seen.add(current)
+            path.append(current)
+            if definition.extends is None:
+                resolved[current] = definition
+                path.pop()
+                break
+            current = definition.extends
+        for alias in reversed(path):
+            resolved[alias] = replace(resolved[current], key=alias)
+            current = alias
+    return {name: resolved[name] for name in definitions}
+
+
 def build_spec_type_validator(definition: SpecTypeDef) -> SpecType:
     pattern, choices = definition.regex_pattern, definition.choices
     minimum, maximum = definition.min, definition.max
     has_range = minimum is not None or maximum is not None
-    if sum((pattern is not None, choices is not None, has_range)) != 1:
+    has_path = definition.exists is not None or definition.kind is not None
+    if sum((pattern is not None, choices is not None, has_range, has_path)) != 1:
         raise ValueError(
-            f"spec type {definition.key!r} must contain exactly one of regex_pattern, choices or min/max"
+            f"spec type {definition.key!r} must contain exactly one of "
+            "regex_pattern, choices, min/max or exists"
         )
+    if has_path:
+        if definition.base_type != "posix_path":
+            raise ValueError(f"exists for spec type {definition.key!r} requires base_type 'posix_path'")
+        if definition.exists is not True:
+            raise ValueError(f"exists for spec type {definition.key!r} must be true")
+        if definition.kind not in (None, "file", "directory"):
+            raise ValueError(f"kind for spec type {definition.key!r} must be 'file' or 'directory'")
+        return ExistingPosixPathSpec(definition.kind)
     if has_range:
         if definition.base_type != "num":
             raise ValueError(f"min/max for spec type {definition.key!r} require base_type 'num'")

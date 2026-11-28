@@ -184,6 +184,18 @@ across includes fail during loading/resolution; duplicates with the registry
 fail during validation. The hook does not transform values; registered
 validators receive the complete value when it is present.
 
+An alias inherits an existing TOML specification while retaining its own name:
+
+```toml
+[spec_types.my_identifier]
+extends = "identifier"
+```
+
+This allows a custom hook to add checks for `my_identifier` after calling
+`default_pre_dispatch_hook`. Targets may come from includes; missing targets,
+cycles, and combining `extends` with other fields are errors. Registry-only
+types cannot be alias targets.
+
 Specification types can instead declare non-empty string choices:
 
 ```toml
@@ -220,6 +232,20 @@ Bounds are inclusive; either can be omitted. Ranges cannot be combined with
 specification-level `choices` or `regex_pattern`. The pre-dispatch hook checks
 the range, so disabling the hook also disables range validation. Floating-point
 ranges are not yet supported.
+
+An application can declare an existing file or directory type:
+
+```toml
+[spec_types.existing_file_path]
+base_type = "posix_path"
+exists = true
+kind = "file"  # omit for either a file or directory
+```
+
+`kind = "directory"` requires a directory. The standard pre-dispatch hook
+checks existence, follows symbolic links, and resolves relative paths against
+the process working directory. It does not open the path or guarantee it
+remains available. Disabling the hook disables this check.
 
 ## 🖥 Interactive Mode (REPL)
 

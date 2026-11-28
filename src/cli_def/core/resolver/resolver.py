@@ -22,6 +22,7 @@ from ..models.resolved import (
     ResolvedArgumentDef,
 )
 from ..models.common.spec_type_def import SpecTypeDef
+from ..models.spec_type import resolve_spec_type_definitions
 
 from ..parser import CliDefParser
 
@@ -95,7 +96,7 @@ class CliDefResolver:
 
         # 1) resolve_include
         cli_def = self.resolve_include(cli_def_base)
-        self._spec_types = cli_def.spec_types
+        self._spec_types = resolve_spec_type_definitions(cli_def.spec_types)
 
 
         self.defpath_mapping = {
@@ -131,7 +132,7 @@ class CliDefResolver:
             bound_params=tmp_cliDef.bind,
             group=tmp_cliDef.group,
             prompt=tmp_cliDef.prompt,
-            spec_types=cli_def.spec_types,
+            spec_types=self._spec_types,
         )
 
         return resolved_cliDef
@@ -242,6 +243,8 @@ class CliDefResolver:
         if spec_type is not None:
             spec_type = self._spec_types.get(spec_type.key, spec_type)
         choices = argDef.choices
+        if spec_type is not None and spec_type.exists is True and argDef.is_flag:
+            raise ValueError(f"Argument {argDef.key!r} cannot use path existence with a flag")
         if (spec_type is not None and (spec_type.min is not None or spec_type.max is not None)
                 and argDef.is_flag):
             raise ValueError(f"Argument {argDef.key!r} cannot use numeric range with a flag")

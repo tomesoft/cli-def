@@ -13,7 +13,7 @@ from ..models import (
     MultDef,
     SpecTypeDef,
 )
-from ..models.spec_type import build_spec_type_validator
+from ..models.spec_type import build_spec_type_validator, validate_spec_type_alias
 
 from ...basic.basic_types import PathLike
 
@@ -110,22 +110,32 @@ class CliDefParser:
             if not isinstance(name, str) or not name:
                 raise ValueError("spec type names must be non-empty strings")
             if not isinstance(definition, Mapping) or set(definition) - {"base_type"} not in (
-                    {"regex_pattern"}, {"choices"}, {"min"}, {"max"}, {"min", "max"}):
+                    {"regex_pattern"}, {"choices"}, {"min"}, {"max"}, {"min", "max"},
+                    {"exists"}, {"exists", "kind"}, {"extends"}):
                 raise ValueError(
-                    f"spec type {name!r} must contain exactly one of regex_pattern, choices or min/max"
+                    f"spec type {name!r} must contain exactly one of "
+                    "regex_pattern, choices, min/max, exists or extends"
                 )
+            if "extends" in definition and "base_type" in definition:
+                raise ValueError(f"extends for spec type {name!r} cannot be combined with other fields")
             if "choices" in definition and not isinstance(definition["choices"], list):
                 raise ValueError(f"choices for spec type {name!r} must be a list")
-            if "base_type" in definition and definition["base_type"] != "num":
-                raise ValueError(f"base_type for spec type {name!r} must be 'num'")
+            if "base_type" in definition and definition["base_type"] not in ("num", "posix_path"):
+                raise ValueError(f"base_type for spec type {name!r} must be 'num' or 'posix_path'")
             spec = SpecTypeDef(
                 key=name, regex_pattern=definition.get("regex_pattern"),
                 choices=definition.get("choices"),
                 base_type=definition.get("base_type", "any"),
                 min=definition.get("min"),
                 max=definition.get("max"),
+                exists=definition.get("exists"),
+                kind=definition.get("kind"),
+                extends=definition.get("extends"),
             )
-            build_spec_type_validator(spec)
+            if "extends" in definition:
+                validate_spec_type_alias(spec)
+            else:
+                build_spec_type_validator(spec)
             result[name] = spec
         return result
 

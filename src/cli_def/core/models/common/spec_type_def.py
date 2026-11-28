@@ -10,10 +10,13 @@ class SpecTypeDef:
 
     key: str
     regex_pattern: str | None = None
-    base_type: Literal["any", "int", "num", "str"] | None = "any"
+    base_type: Literal["any", "int", "num", "str", "posix_path"] | None = "any"
     choices: Sequence[str | int] | None = None
     min: int | None = None
     max: int | None = None
+    exists: bool | None = None
+    kind: Literal["file", "directory"] | None = None
+    extends: str | None = None
 
     def __post_init__(self) -> None:
         if self.choices is not None:
@@ -28,6 +31,8 @@ class SpecTypeDef:
         if isinstance(value, cls):
             if (value.regex_pattern is not None or value.choices is not None
                     or value.min is not None or value.max is not None
+                    or value.exists is not None or value.kind is not None
+                    or value.extends is not None
                     or value.base_type not in (None, "any")):
                 raise ValueError("Argument spec_type must be a name-only reference")
             return value

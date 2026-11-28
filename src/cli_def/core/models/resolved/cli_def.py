@@ -10,7 +10,7 @@ from .argument_def import ResolvedArgumentDef
 from .command_def import ResolvedCommandDef
 from ..raw import CliDef
 from ..common.spec_type_def import SpecTypeDef
-from ..spec_type import SpecType, build_spec_type_validator
+from ..spec_type import SpecType, build_spec_type_validator, resolve_spec_type_definitions
 
 
 # --------------------------------------------------------------------------------
@@ -56,11 +56,9 @@ class ResolvedCliDef(
 
         self._prompt: str|None = prompt
         self._commands: list[ResolvedCommandDef]|None = list(commands) if commands is not None else None
-        self._spec_types: dict[str, SpecTypeDef] = dict(spec_types) if spec_types is not None else {}
+        self._spec_types = resolve_spec_type_definitions(spec_types or {})
         self._spec_type_validators: dict[str, SpecType] = {}
         for name, spec in self._spec_types.items():
-            if name != spec.key:
-                raise ValueError(f"Spec type key {spec.key!r} does not match mapping key {name!r}")
             self._spec_type_validators[name] = build_spec_type_validator(spec)
         
         # fix commands' parents

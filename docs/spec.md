@@ -122,6 +122,23 @@ is loaded. A missing optional value is skipped and each element of a
 multiple-value argument is checked independently. Values are not transformed.
 Spec types from included files are merged by name; duplicate names are errors.
 
+An alias can refer to another declared TOML spec type, including one from an
+include:
+
+```toml
+[spec_types.my_identifier]
+extends = "identifier"
+```
+
+The alias inherits all validation and argument choice behavior, but keeps its
+own name on the resolved argument, so an application hook can add checks for
+`my_identifier`. Alias chains are supported. `extends` cannot be combined
+with other fields; an unknown target or a cycle is an error at resolution.
+Registry-only types cannot be alias targets. The raw definition retains
+`extends`; the resolved definition exposes the inherited fields instead.
+A custom pre-dispatch hook replaces the standard hook, so call
+`default_pre_dispatch_hook(event, mode="strict")` first if both are needed.
+
 Alternatively, a specification may declare a non-empty list of string choices:
 
 ```toml
@@ -171,12 +188,36 @@ values are retained. The standard pre-dispatch hook checks the range, so
 disabling it disables range validation. An argument's own `choices` remain
 subject to the usual backend checks. Floating-point ranges are not supported.
 
+Existing paths can be checked with `base_type = "posix_path"`:
+
+```toml
+[spec_types.existing_file_path]
+base_type = "posix_path"
+exists = true
+kind = "file"
+
+[cli]
+key = "MyApp"
+args = [{key = "input", option = "--input", spec_type = "existing_file_path"}]
+```
+
+`kind` may be `"file"` or `"directory"`; when omitted, either a regular file
+or a directory is accepted. Symbolic links are followed, and relative paths
+are resolved against the process working directory, not the TOML location.
+The standard pre-dispatch hook checks the path, retaining the original value;
+disabling it disables this check. Omitted optional values are skipped and
+multiple values are checked individually. `exists = false`, flags, special
+files and combinations with `regex_pattern`, `choices` or `min`/`max` are not
+supported. A successful check does not guarantee the path remains available
+or that the application can open it later.
+
 Parsed and resolved definitions are available as `SpecTypeDef` objects through
 `cli_def.spec_types`. Resolved definitions expose their validators
 separately through `resolved_cli_def.spec_type_validators`. `SpecTypeDef` has an
 optional `base_type` field, defaulting to `"any"`, reserved for future use; it
-does not convert values. TOML currently accepts only `"num"`; with a regex it
-is metadata only, while choices and ranges enable integer comparison. Other
+does not convert values. TOML currently accepts `"num"` and `"posix_path"`; with
+a regex the base type is metadata only. Numeric choices and ranges enable
+integer comparison, and `exists = true` enables path validation. Other
 `base_type` values remain programmatic metadata.
 An argument's `spec_type` property is a `SpecTypeDef` or `None`. Arguments
 accept a name or a name-only `SpecTypeDef` as input; definitions with validation
@@ -240,7 +281,7 @@ A custom `pre_dispatch_hook` replaces the standard hook; pass
 standard hook selected automatically, not a custom hook. When calling
 `validate_argument_spec_types` directly, its `mode` defaults to `"strict"`.
 Registered validators receive each present parameter value as a whole; the
-per-element rule above applies to TOML regex and choice specifications.
+per-element rule above applies to TOML specifications.
 `transform_argument_values` supports registered types, not TOML regex
 specifications.
 

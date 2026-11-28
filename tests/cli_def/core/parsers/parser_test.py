@@ -58,6 +58,9 @@ args = [{key = "known", spec_type = "identifier"}, {key = "unknown", spec_type =
     SpecTypeDef("identifier", base_type="num"),
     SpecTypeDef("identifier", choices=["one"]),
     SpecTypeDef("identifier", min=1),
+    SpecTypeDef("identifier", exists=True),
+    SpecTypeDef("identifier", kind="file"),
+    SpecTypeDef("identifier", extends="other"),
     42,
 ])
 def test_argument_rejects_non_reference_spec_type(reference):
@@ -123,6 +126,17 @@ def include_base_cmd_cli_def_path():
     ('min = 1', "min/max.*require base_type"),
     ('base_type = "num"\nchoices = [1]\nmin = 1', "must contain exactly one"),
     ('base_type = "num"\nregex_pattern = "[0-9]+"\nmax = 5', "must contain exactly one"),
+    ('exists = true', "requires base_type 'posix_path'"),
+    ('base_type = "num"\nexists = true', "requires base_type 'posix_path'"),
+    ('base_type = "posix_path"\nexists = false', "exists.*must be true"),
+    ('base_type = "posix_path"\nexists = 1', "exists.*must be true"),
+    ('base_type = "posix_path"\nexists = true\nkind = "device"', "kind.*must be"),
+    ('base_type = "posix_path"\nkind = "file"', "must contain exactly one"),
+    ('base_type = "posix_path"\nexists = true\nregex_pattern = ".+"', "must contain exactly one"),
+    ('extends = ""', "extends.*non-empty string"),
+    ('extends = 42', "extends.*non-empty string"),
+    ('extends = "word"\nbase_type = "num"', "extends.*cannot be combined"),
+    ('extends = "word"\nregex_pattern = ".+"', "must contain exactly one"),
 ])
 def test_invalid_spec_type_definition_is_rejected(definition, error):
     source = f'[cli]\nkey = "Demo"\n[spec_types.identifier]\n{definition}\n'
@@ -157,6 +171,97 @@ regex_pattern = '[0-9]+'
     assert resolved.arguments[0].spec_type is resolved.spec_types["identifier"]
     assert resolved.commands[0].arguments[0].spec_type is resolved.spec_types["number"]
     assert resolved.spec_type_validators["identifier"].validate("abc") == "abc"
+
+
+def test_alias_resolves_across_includes_and_preserves_its_name(tmp_path):
+    (tmp_path / "types.toml").write_text(
+        "[spec_types.word]\nregex_pattern = '[a-z]+'\n", encoding="utf-8"
+    )
+    source = tmp_path / "cli.toml"
+    source.write_text("""
+[spec_types.first]
+extends = "word"
+[spec_types.second]
+extends = "first"
+[cli]
+key = "Demo"
+include = ["types.toml"]
+args = [{key = "name", spec_type = "second"}]
+""", encoding="utf-8")
+    raw = CliDefParser().parse_from_toml(source)
+    assert raw is not None
+    assert raw.spec_types["second"].extends == "first"
+    resolved = CliDefResolver().resolve(raw)
+    assert resolved.arguments[0].spec_type is resolved.spec_types["second"]
+    assert resolved.arguments[0].spec_type.key == "second"
+    assert resolved.spec_types["second"].regex_pattern == "[a-z]+"
+    assert list(resolved.spec_types) == ["word"] + list(raw.spec_types)
+    assert resolved.spec_type_validators["second"].validate("abc") == "abc"
+    with pytest.raises(ValueError):
+        resolved.spec_type_validators["second"].validate("ABC")
+
+
+@pytest.mark.parametrize("definitions, error", [
+    ({"alias": SpecTypeDef("alias", extends="missing")}, "Unknown spec type alias target"),
+    ({"alias": SpecTypeDef("alias", extends="alias")}, "Cyclic spec type alias"),
+    ({"a": SpecTypeDef("a", extends="b"), "b": SpecTypeDef("b", extends="a")},
+     "Cyclic spec type alias"),
+    ({"alias": SpecTypeDef("alias", "[a-z]+", extends="word")}, "cannot be combined"),
+])
+def test_invalid_aliases_fail_on_resolution(definitions, error):
+    with pytest.raises(ValueError, match=error):
+        CliDefResolver().resolve(CliDef("Demo", spec_types=definitions))
+
+
+def test_alias_inherits_choice_and_flag_constraints():
+    definitions = {
+        "alias": SpecTypeDef("alias", extends="number"),
+        "number": SpecTypeDef("number", base_type="num", choices=[1, 2]),
+    }
+    resolved = CliDefResolver().resolve(CliDef(
+        "Demo", spec_types=definitions, arguments=[ArgumentDef("value", spec_type="alias")]
+    ))
+    assert resolved.arguments[0].choices == [1, 2]
+    assert list(resolved.spec_types) == list(definitions)
+    assert resolved.arguments[0].spec_type.base_type == "num"
+    with pytest.raises(ValueError, match="subset"):
+        CliDefResolver().resolve(CliDef(
+            "Demo", spec_types=definitions,
+            arguments=[ArgumentDef("value", spec_type="alias", choices=[3])],
+        ))
+    with pytest.raises(ValueError, match="flag"):
+        CliDefResolver().resolve(CliDef(
+            "Demo", spec_types=definitions,
+            arguments=[ArgumentDef("value", option="--value", is_flag=True, spec_type="alias")],
+        ))
+
+
+def test_alias_can_reference_builtin_type():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.name]
+extends = "ascii_identifier"
+[cli]
+key = "Demo"
+include = ["builtin:spec_types.toml"]
+args = [{key = "name", spec_type = "name"}]
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    assert resolved.spec_type_validators["name"].validate("abc123") == "abc123"
+    with pytest.raises(ValueError):
+        resolved.spec_type_validators["name"].validate("123")
+
+
+@pytest.mark.parametrize("target", [
+    SpecTypeDef("target", base_type="num", min=1),
+    SpecTypeDef("target", base_type="posix_path", exists=True),
+])
+def test_alias_inherits_range_and_path_flag_restrictions(target):
+    with pytest.raises(ValueError, match="flag"):
+        CliDefResolver().resolve(CliDef(
+            "Demo", spec_types={"target": target, "alias": SpecTypeDef("alias", extends="target")},
+            arguments=[ArgumentDef("value", option="--value", is_flag=True, spec_type="alias")],
+        ))
 
 
 def test_programmatic_spec_type_keeps_reserved_base_type_without_conversion():
@@ -245,6 +350,20 @@ args = [{key = "value", option = "--value", is_flag = true, spec_type = "range"}
 """)
     assert raw is not None
     with pytest.raises(ValueError, match="cannot use numeric range with a flag"):
+        CliDefResolver().resolve(raw)
+
+
+def test_existing_path_cannot_be_used_for_a_flag():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.path]
+base_type = "posix_path"
+exists = true
+[cli]
+key = "Demo"
+args = [{key = "value", option = "--value", is_flag = true, spec_type = "path"}]
+""")
+    assert raw is not None
+    with pytest.raises(ValueError, match="cannot use path existence with a flag"):
         CliDefResolver().resolve(raw)
 
 
