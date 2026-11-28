@@ -203,6 +203,30 @@ choices = ["red", "green", "blue"]
 入力の選択肢を検証するため、事前フックを無効にしてもその検証は残ります。
 標準フックは省略されていない default や bind の値も検証します。
 
+`base_type = "num"` では整数の選択肢を指定できます。
+
+```toml
+[spec_types.one_to_three]
+base_type = "num"
+choices = [1, 2, 3]
+```
+
+CLI の入力は Python の `int()` で比較しますが、ハンドラーに渡す値は変換しません。
+小数の選択肢はまだサポートしていません。
+
+代わりに整数の値域を指定できます。
+
+```toml
+[spec_types.port_number]
+base_type = "num"
+min = 1
+max = 65535
+```
+
+境界値を含み、片側だけの指定も可能です。値域は仕様型の `choices` や
+`regex_pattern` と同時に指定できません。値域の検証は事前フックが行うため、
+フックを無効にすると値域の検証も無効になります。小数の値域には未対応です。
+
 ## 🖥 対話モード（REPL）
 
 ```bash

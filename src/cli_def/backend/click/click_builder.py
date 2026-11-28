@@ -30,6 +30,18 @@ GroupOrCommand = Union[
 ]
 
 from ..protocols import BuilderProtocol
+from ...core.models.spec_type import IntegerChoices
+
+
+class IntegerChoice(click.Choice):
+    def __init__(self, choices: Sequence[int]):
+        self._integer_choices = IntegerChoices(choices)
+        super().__init__([str(choice) for choice in choices])
+
+    def convert(self, value, param, ctx):
+        if value not in self._integer_choices:
+            self.fail(f"{value!r} is not one of {', '.join(self.choices)}", param, ctx)
+        return value
 
 
 class ClickBuilder(BuilderProtocol):
@@ -133,7 +145,8 @@ class ClickBuilder(BuilderProtocol):
     def _build_param(self, arg: ResolvedArgumentDef) -> click.Parameter:
         choice_type = None
         if arg.spec_type is not None and arg.spec_type.choices is not None and arg.choices is not None:
-            choice_type = click.Choice(arg.choices)
+            choice_type = (IntegerChoice(arg.choices) if arg.spec_type.base_type == "num"
+                           else click.Choice(arg.choices))
         if arg.option:
             # option
             param = click.Option(

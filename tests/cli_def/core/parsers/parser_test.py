@@ -55,7 +55,9 @@ args = [{key = "known", spec_type = "identifier"}, {key = "unknown", spec_type =
 @pytest.mark.parametrize("reference", [
     SpecTypeDef("identifier", "[a-z]+"),
     SpecTypeDef("identifier", base_type="str"),
+    SpecTypeDef("identifier", base_type="num"),
     SpecTypeDef("identifier", choices=["one"]),
+    SpecTypeDef("identifier", min=1),
     42,
 ])
 def test_argument_rejects_non_reference_spec_type(reference):
@@ -105,12 +107,22 @@ def include_base_cmd_cli_def_path():
 @pytest.mark.parametrize("definition, error", [
     ('regex_pattern = "["', "Invalid regex_pattern"),
     ("regex_pattern = 42", "must be a string"),
-    ('regex_pattern = "[0-9]+"\nbase_type = "int"', "must contain exactly one"),
+    ('regex_pattern = "[0-9]+"\nbase_type = "int"', "base_type.*must be 'num'"),
     ('regex_pattern = "[a-z]+"\nchoices = ["a"]', "must contain exactly one"),
     ("choices = []", "non-empty list of strings"),
     ('choices = ["a", 1]', "non-empty list of strings"),
-    ('choices = "a"', "non-empty list of strings"),
+    ('choices = "a"', "must be a list"),
     ("unknown = true", "must contain exactly one"),
+    ('base_type = "num"\nchoices = []', "non-empty list of integers"),
+    ('base_type = "num"\nchoices = [1, 2.5]', "non-empty list of integers"),
+    ('base_type = "num"\nchoices = [1, true]', "non-empty list of integers"),
+    ('base_type = "num"\nchoices = ["1"]', "non-empty list of integers"),
+    ('base_type = "num"\nmin = 3\nmax = 2', "min must not exceed max"),
+    ('base_type = "num"\nmin = 1.5', "min/max.*must be integers"),
+    ('base_type = "num"\nmax = true', "min/max.*must be integers"),
+    ('min = 1', "min/max.*require base_type"),
+    ('base_type = "num"\nchoices = [1]\nmin = 1', "must contain exactly one"),
+    ('base_type = "num"\nregex_pattern = "[0-9]+"\nmax = 5', "must contain exactly one"),
 ])
 def test_invalid_spec_type_definition_is_rejected(definition, error):
     source = f'[cli]\nkey = "Demo"\n[spec_types.identifier]\n{definition}\n'
@@ -218,7 +230,79 @@ key = "Demo"
 args = [{key = "color", option = "--color", is_flag = true, spec_type = "color"}]
 """)
     assert raw is not None
-    with pytest.raises(ValueError, match="cannot use string choices with a flag"):
+    with pytest.raises(ValueError, match="cannot use spec type choices with a flag"):
+        CliDefResolver().resolve(raw)
+
+
+def test_integer_range_cannot_be_used_for_a_flag():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.range]
+base_type = "num"
+min = 1
+[cli]
+key = "Demo"
+args = [{key = "value", option = "--value", is_flag = true, spec_type = "range"}]
+""")
+    assert raw is not None
+    with pytest.raises(ValueError, match="cannot use numeric range with a flag"):
+        CliDefResolver().resolve(raw)
+
+
+def test_numeric_choice_spec_resolves_and_restricts_argument_choices():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.one_to_three]
+base_type = "num"
+choices = [1, 2, 3]
+[cli]
+key = "Demo"
+args = [{key = "number", spec_type = "one_to_three", choices = [1, 2]}]
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    spec = resolved.arguments[0].spec_type
+    assert spec is not None
+    assert spec is resolved.spec_types["one_to_three"]
+    assert spec.base_type == "num"
+    assert spec.choices == (1, 2, 3)
+    assert resolved.arguments[0].choices == [1, 2]
+
+
+def test_programmatic_integer_range_rejects_invalid_bounds():
+    for spec in (
+        SpecTypeDef("range", base_type="num", min=2, max=1),
+        SpecTypeDef("range", base_type="num", min=1, choices=[1]),
+        SpecTypeDef("range", base_type="str", min=1),
+    ):
+        with pytest.raises(ValueError):
+            CliDefResolver().resolve(CliDef("Demo", spec_types={"range": spec}))
+
+
+def test_numeric_base_type_with_regex_is_metadata_only():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.word]
+base_type = "num"
+regex_pattern = '[a-z]+'
+[cli]
+key = "Demo"
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    assert resolved.spec_types["word"].base_type == "num"
+    assert resolved.spec_type_validators["word"].validate("abc") == "abc"
+
+
+@pytest.mark.parametrize("choices", ["[3]", "[true]", '["1"]', "[1.0]"])
+def test_numeric_argument_choices_must_be_integer_subset(choices):
+    raw = CliDefParser().parse_from_toml_text(f"""
+[spec_types.digits]
+base_type = "num"
+choices = [1, 2]
+[cli]
+key = "Demo"
+args = [{{key = "number", spec_type = "digits", choices = {choices}}}]
+""")
+    assert raw is not None
+    with pytest.raises(ValueError, match="subset of spec type"):
         CliDefResolver().resolve(raw)
 
 

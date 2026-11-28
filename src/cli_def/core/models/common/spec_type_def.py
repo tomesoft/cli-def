@@ -10,13 +10,15 @@ class SpecTypeDef:
 
     key: str
     regex_pattern: str | None = None
-    base_type: Literal["any", "int", "str"] | None = "any"
-    choices: Sequence[str] | None = None
+    base_type: Literal["any", "int", "num", "str"] | None = "any"
+    choices: Sequence[str | int] | None = None
+    min: int | None = None
+    max: int | None = None
 
     def __post_init__(self) -> None:
         if self.choices is not None:
             if isinstance(self.choices, (str, bytes)) or not isinstance(self.choices, Sequence):
-                raise ValueError("spec type choices must be a sequence of strings")
+                raise ValueError("spec type choices must be a sequence")
             object.__setattr__(self, "choices", tuple(self.choices))
 
     @classmethod
@@ -25,6 +27,7 @@ class SpecTypeDef:
             return cls(key=value)
         if isinstance(value, cls):
             if (value.regex_pattern is not None or value.choices is not None
+                    or value.min is not None or value.max is not None
                     or value.base_type not in (None, "any")):
                 raise ValueError("Argument spec_type must be a name-only reference")
             return value

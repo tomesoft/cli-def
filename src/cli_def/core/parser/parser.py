@@ -109,16 +109,21 @@ class CliDefParser:
         for name, definition in definitions.items():
             if not isinstance(name, str) or not name:
                 raise ValueError("spec type names must be non-empty strings")
-            if not isinstance(definition, Mapping) or set(definition) not in (
-                    {"regex_pattern"}, {"choices"}):
+            if not isinstance(definition, Mapping) or set(definition) - {"base_type"} not in (
+                    {"regex_pattern"}, {"choices"}, {"min"}, {"max"}, {"min", "max"}):
                 raise ValueError(
-                    f"spec type {name!r} must contain exactly one of regex_pattern or choices"
+                    f"spec type {name!r} must contain exactly one of regex_pattern, choices or min/max"
                 )
             if "choices" in definition and not isinstance(definition["choices"], list):
-                raise ValueError(f"choices for spec type {name!r} must be a non-empty list of strings")
+                raise ValueError(f"choices for spec type {name!r} must be a list")
+            if "base_type" in definition and definition["base_type"] != "num":
+                raise ValueError(f"base_type for spec type {name!r} must be 'num'")
             spec = SpecTypeDef(
                 key=name, regex_pattern=definition.get("regex_pattern"),
                 choices=definition.get("choices"),
+                base_type=definition.get("base_type", "any"),
+                min=definition.get("min"),
+                max=definition.get("max"),
             )
             build_spec_type_validator(spec)
             result[name] = spec

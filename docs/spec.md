@@ -140,12 +140,44 @@ check explicit CLI values against the resulting argument choices, including
 when the pre-dispatch hook is disabled. The standard hook also checks present
 default and bound values and checks each element of a multiple-value argument.
 
+For integer choices, set `base_type` to `"num"`:
+
+```toml
+[spec_types.one_to_three]
+base_type = "num"
+choices = [1, 2, 3]
+```
+
+The choices must be integers, not booleans or floats. CLI text is compared
+using Python's `int()` and remains unchanged when passed to the handler. For
+example, `01` and `+1` match `1`, while `1.0` does not. Integer default and
+bound values are also supported. Argument choices must be an integer subset.
+Floating-point choices are not yet supported.
+
+An integer range can be declared instead:
+
+```toml
+[spec_types.port_number]
+base_type = "num"
+min = 1
+max = 65535
+```
+
+`min` and `max` are inclusive integers; either may be omitted, but at least one
+is required. `min` must not exceed `max`. Ranges are mutually exclusive with
+specification-level `choices` and `regex_pattern`, and cannot be used with
+flags. Values are interpreted with `int()` only for validation; the original
+values are retained. The standard pre-dispatch hook checks the range, so
+disabling it disables range validation. An argument's own `choices` remain
+subject to the usual backend checks. Floating-point ranges are not supported.
+
 Parsed and resolved definitions are available as `SpecTypeDef` objects through
 `cli_def.spec_types`. Resolved definitions expose their validators
 separately through `resolved_cli_def.spec_type_validators`. `SpecTypeDef` has an
 optional `base_type` field, defaulting to `"any"`, reserved for future use; it
-does not affect validation or convert values, and `base_type` is not accepted
-in TOML yet.
+does not convert values. TOML currently accepts only `"num"`; with a regex it
+is metadata only, while choices and ranges enable integer comparison. Other
+`base_type` values remain programmatic metadata.
 An argument's `spec_type` property is a `SpecTypeDef` or `None`. Arguments
 accept a name or a name-only `SpecTypeDef` as input; definitions with validation
 fields must instead be declared in `cli_def.spec_types`. Resolution replaces

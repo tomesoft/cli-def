@@ -1,6 +1,6 @@
 # cli_def/core/models/spec_type.py
 from __future__ import annotations
-from typing import Any, Protocol, Callable, Dict, Optional, Literal
+from typing import Any, Protocol, Callable, Dict, Optional, Literal, Iterable, Iterator
 from abc import ABC, abstractmethod
 import re
 
@@ -71,19 +71,105 @@ class StringChoiceSpec(ChoiceSpec):
         return super().validate(value)
 
 
+def parse_integer(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError("Expected an integer")
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ValueError("Expected an integer") from exc
+
+
+class IntegerChoices:
+    """Compare integer choices without changing the original input value."""
+
+    def __init__(self, choices: Iterable[int]):
+        self._choices = tuple(choices)
+
+    def __contains__(self, value: object) -> bool:
+        try:
+            return parse_integer(value) in self._choices
+        except ValueError:
+            return False
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._choices)
+
+    def __len__(self) -> int:
+        return len(self._choices)
+
+
+class IntegerChoiceSpec:
+    def __init__(self, choices: Iterable[int]):
+        self.choices = IntegerChoices(choices)
+
+    def validate(self, value: Any) -> Any:
+        if value not in self.choices:
+            raise ValueError(f"Expected an integer in {list(self.choices)!r}")
+        return value
+
+    def describe(self) -> str:
+        return f"One of: {list(self.choices)!r}"
+
+
+class IntegerRangeSpec:
+    def __init__(self, minimum: int | None, maximum: int | None):
+        self.minimum = minimum
+        self.maximum = maximum
+
+    def validate(self, value: Any) -> Any:
+        number = parse_integer(value)
+        if ((self.minimum is not None and number < self.minimum)
+                or (self.maximum is not None and number > self.maximum)):
+            raise ValueError(f"Expected {self.describe()}")
+        return value
+
+    def describe(self) -> str:
+        if self.minimum is None:
+            return f"an integer <= {self.maximum}"
+        if self.maximum is None:
+            return f"an integer >= {self.minimum}"
+        return f"an integer between {self.minimum} and {self.maximum} (inclusive)"
+
+
 def build_spec_type_validator(definition: SpecTypeDef) -> SpecType:
     pattern, choices = definition.regex_pattern, definition.choices
-    if (pattern is None) == (choices is None):
+    minimum, maximum = definition.min, definition.max
+    has_range = minimum is not None or maximum is not None
+    if sum((pattern is not None, choices is not None, has_range)) != 1:
         raise ValueError(
-            f"spec type {definition.key!r} must contain exactly one of regex_pattern or choices"
+            f"spec type {definition.key!r} must contain exactly one of regex_pattern, choices or min/max"
         )
+    if has_range:
+        if definition.base_type != "num":
+            raise ValueError(f"min/max for spec type {definition.key!r} require base_type 'num'")
+        for bound in (minimum, maximum):
+            if bound is not None and (isinstance(bound, bool) or not isinstance(bound, int)):
+                raise ValueError(f"min/max for spec type {definition.key!r} must be integers")
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError(f"min must not exceed max for spec type {definition.key!r}")
+        return IntegerRangeSpec(minimum, maximum)
     if pattern is not None:
         if not isinstance(pattern, str):
             raise ValueError(f"regex_pattern for spec type {definition.key!r} must be a string")
         return RegexSpec(definition.key, pattern)
-    if choices is None or not choices or any(not isinstance(value, str) for value in choices):
+    if definition.base_type == "num":
+        if not choices:
+            raise ValueError(f"choices for spec type {definition.key!r} must be a non-empty list of integers")
+        integers: list[int] = []
+        for value in choices:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"choices for spec type {definition.key!r} must be a non-empty list of integers")
+            integers.append(value)
+        return IntegerChoiceSpec(integers)
+    if not choices:
         raise ValueError(f"choices for spec type {definition.key!r} must be a non-empty list of strings")
-    return StringChoiceSpec(list(choices))
+    strings: list[str] = []
+    for value in choices:
+        if not isinstance(value, str):
+            raise ValueError(f"choices for spec type {definition.key!r} must be a non-empty list of strings")
+        strings.append(value)
+    return StringChoiceSpec(strings)
 
 
 # --------------------------------------------------------------------------------

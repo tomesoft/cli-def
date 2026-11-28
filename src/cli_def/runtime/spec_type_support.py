@@ -13,7 +13,7 @@ from ..core.models import (
     ResolvedCliDefNode,
     get_spec_type_registry,
 )
-from ..core.models.spec_type import SpecTypeValidationMode
+from ..core.models.spec_type import IntegerChoices, SpecTypeValidationMode
 from .dispatcher import PreDispatchError
 from .event import CliEvent
 
@@ -83,9 +83,11 @@ def validate_argument_spec_types(
                           and arg_def.mult.upper != 1 else (param_value,))
                 for value in values:
                     spec.validate(value)
-                    if (spec_type.choices is not None and arg_def.choices is not None
-                            and value not in arg_def.choices):
-                        raise ValueError(f"Value {value!r} not in choices: {arg_def.choices!r}")
+                    if spec_type.choices is not None and arg_def.choices is not None:
+                        choices = (IntegerChoices(arg_def.choices)
+                                   if spec_type.base_type == "num" else arg_def.choices)
+                        if value not in choices:
+                            raise ValueError(f"Value {value!r} not in choices: {arg_def.choices!r}")
             elif registry.has(spec_type_name):
                 registry.validate(spec_type_name, param_value)
             elif mode == "strict":

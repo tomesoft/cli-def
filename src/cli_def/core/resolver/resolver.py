@@ -242,12 +242,20 @@ class CliDefResolver:
         if spec_type is not None:
             spec_type = self._spec_types.get(spec_type.key, spec_type)
         choices = argDef.choices
+        if (spec_type is not None and (spec_type.min is not None or spec_type.max is not None)
+                and argDef.is_flag):
+            raise ValueError(f"Argument {argDef.key!r} cannot use numeric range with a flag")
         if spec_type is not None and spec_type.choices is not None:
             if argDef.is_flag:
-                raise ValueError(f"Argument {argDef.key!r} cannot use string choices with a flag")
+                raise ValueError(f"Argument {argDef.key!r} cannot use spec type choices with a flag")
             if choices is None:
                 choices = spec_type.choices
-            elif any(choice not in spec_type.choices for choice in choices):
+            elif any(
+                choice not in spec_type.choices
+                or (spec_type.base_type == "num"
+                    and (isinstance(choice, bool) or not isinstance(choice, int)))
+                for choice in choices
+            ):
                 raise ValueError(
                     f"Argument {argDef.key!r} choices must be a subset of spec type {spec_type.key!r}"
                 )

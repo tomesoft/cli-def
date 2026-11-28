@@ -196,6 +196,31 @@ Arguments inherit these choices and may narrow them using their own `choices`.
 the resulting choices for explicit input even when the pre-dispatch hook is
 disabled; the standard hook also checks present default and bound values.
 
+Integer choices are supported with `base_type = "num"`:
+
+```toml
+[spec_types.one_to_three]
+base_type = "num"
+choices = [1, 2, 3]
+```
+
+CLI values are compared using Python's `int()` without changing the value passed
+to the handler. Floating-point choices are not yet supported.
+
+An integer range can be specified instead:
+
+```toml
+[spec_types.port_number]
+base_type = "num"
+min = 1
+max = 65535
+```
+
+Bounds are inclusive; either can be omitted. Ranges cannot be combined with
+specification-level `choices` or `regex_pattern`. The pre-dispatch hook checks
+the range, so disabling the hook also disables range validation. Floating-point
+ranges are not yet supported.
+
 ## 🖥 Interactive Mode (REPL)
 
 ```bash

@@ -1,5 +1,5 @@
 # cli_def/backend/argparse/argparse_builder.py
-from typing import Iterable, Sequence, Any, Mapping
+from typing import Collection, Iterable, Sequence, Any, Mapping
 import argparse
 import logging
 
@@ -27,6 +27,7 @@ ArgparseNode = Union[
 ]
 
 from ..protocols import BuilderProtocol
+from ...core.models.spec_type import IntegerChoices
 
 
 class ArgparseBuilder(BuilderProtocol):
@@ -93,12 +94,16 @@ class ArgparseBuilder(BuilderProtocol):
             if hasattr(argDef, "has_bound_value") and getattr(argDef, "has_bound_value"):
                 continue # skip bound parameters
 
+            choices: Collection[Any] | None = argDef.choices
+            if (argDef.spec_type is not None and argDef.spec_type.base_type == "num"
+                    and argDef.spec_type.choices is not None and choices is not None):
+                choices = IntegerChoices(choices)
             logging.debug(f"{argDef.defpath} mult={argDef.mult} nargs={self.to_nargs(argDef.mult)}")
             if argDef.is_positional:
                 # positional paremter
                 action = parser.add_argument(
                     argDef.key,
-                    choices=argDef.choices,
+                    choices=choices,
                     default=argDef.default,
                     nargs=self.to_nargs(argDef.mult),
                     help=argDef.help,
@@ -122,7 +127,7 @@ class ArgparseBuilder(BuilderProtocol):
                 action = parser.add_argument(
                     *name_or_flags,
                     dest=argDef.get_dest(),
-                    choices=argDef.choices,
+                    choices=choices,
                     default=argDef.default,
                     nargs=self.to_nargs(argDef.mult),
                     help=argDef.help,

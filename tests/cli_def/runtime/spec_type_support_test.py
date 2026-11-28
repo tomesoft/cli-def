@@ -346,13 +346,14 @@ bind = {where = "bad-value"}
 
 
 @pytest.mark.parametrize("backend", ["argparse", "click"])
-def test_programmatic_spec_type_base_type_is_metadata_only(backend):
+@pytest.mark.parametrize("base_type", ["int", "num"])
+def test_programmatic_spec_type_base_type_is_metadata_only(backend, base_type):
     if backend == "click":
         pytest.importorskip("click")
     raw = CliDef(
         "Demo",
         arguments=[ArgumentDef("value", spec_type="word")],
-        spec_types={"word": SpecTypeDef("word", "[a-z]+", base_type="int")},
+        spec_types={"word": SpecTypeDef("word", "[a-z]+", base_type=base_type)},
     )
     seen = []
 
@@ -361,6 +362,7 @@ def test_programmatic_spec_type_base_type_is_metadata_only(backend):
         return CliHandlerResult.make_result(event)
 
     runner = CliRunner(raw, fallback_handler=handler, default_backend=backend)
+    assert runner.cli_def_resolved.spec_types["word"].base_type == base_type
     assert runner.run(["abc"]).exit_code == 0
     assert runner.run(["123"]).exit_code == 1
     assert seen == ["abc"]
@@ -395,6 +397,237 @@ args = [{key = "color", option = "--color", spec_type = "color", choices = ["red
     else:
         assert runner.run(["--color", "blue"]).exit_code != 0
     assert seen == ["red"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("hook", [default_pre_dispatch_hook, empty_pre_dispatch_hook])
+def test_numeric_choice_spec_preserves_integer_parseable_cli_values(backend, hook):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.digits]
+base_type = "num"
+choices = [1, 2, 10]
+[cli]
+key = "Demo"
+args = [{key = "number", option = "--number", spec_type = "digits", choices = [1, 10]}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["number"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       pre_dispatch_hook=hook)
+    for value in ["1", "01", "+1", " 1 ", "１", "1_0"]:
+        assert runner.run(["--number", value]).exit_code == 0
+    for value in ["2", "1.0", "nope"]:
+        if backend == "argparse":
+            with pytest.raises(SystemExit):
+                runner.run(["--number", value])
+        else:
+            assert runner.run(["--number", value]).exit_code != 0
+    assert seen == ["1", "01", "+1", " 1 ", "１", "1_0"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_numeric_choice_spec_accepts_bound_and_default_integers(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.digits]
+base_type = "num"
+choices = [1, 2, 3]
+[cli]
+key = "Demo"
+[cli.defaulted]
+args = [{key = "number", option = "--number", spec_type = "digits", default = 1}]
+[cli.bound]
+args = [{key = "number", spec_type = "digits", choices = [1, 2]}]
+bind = {number = 2}
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["number"]),
+                       default_backend=backend)
+    assert runner.run(["defaulted"]).exit_code == 0
+    assert runner.run(["bound"]).exit_code == 0
+    assert seen == [1, 2]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_numeric_choice_spec_checks_multiple_values(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.digits]
+base_type = "num"
+choices = [1, 2]
+[cli]
+key = "Demo"
+args = [{key = "numbers", option = "--numbers", spec_type = "digits", mult = 2}]
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["numbers"]),
+                       default_backend=backend)
+    assert runner.run([]).exit_code == 0
+    assert runner.run(["--numbers", "01", "+2"]).exit_code == 0
+    if backend == "argparse":
+        with pytest.raises(SystemExit):
+            runner.run(["--numbers", "1", "3"])
+    else:
+        assert runner.run(["--numbers", "1", "3"]).exit_code != 0
+    assert list(seen[1]) == ["01", "+2"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mult", ["?", "*"])
+def test_numeric_choice_spec_skips_omitted_optional_positionals(backend, mult):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text(f"""
+[spec_types.digits]
+base_type = "num"
+choices = [1, 2]
+[cli]
+key = "Demo"
+args = [{{key = "number", spec_type = "digits", mult = "{mult}"}}]
+""")
+    assert raw is not None
+    runner = CliRunner(raw, fallback_handler=lambda event: None,
+                       default_backend=backend)
+    assert runner.run([]).exit_code == 0
+
+
+def test_numeric_choice_spec_validates_bound_values_without_truncating():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.digits]
+base_type = "num"
+choices = [1, 2]
+[cli]
+key = "Demo"
+args = [{key = "number", spec_type = "digits"}]
+bind = {number = 1}
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    event = CliEvent(path=["Demo"], command=resolved, params={"number": "01"})
+    assert validate_argument_spec_types(event) == {}
+    for value in (True, 1.0, "1.0", 3):
+        event.params["number"] = value
+        assert "number" in validate_argument_spec_types(event)
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mode", ["strict", "permissive"])
+def test_integer_range_enforces_inclusive_bounds_without_transforming(backend, mode):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.range]
+base_type = "num"
+min = 1
+max = 3
+[cli]
+key = "Demo"
+args = [{key = "number", option = "--number", spec_type = "range"}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["number"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       spec_type_mode=mode)
+    for value in ["1", "03", "+2", " 1 "]:
+        assert runner.run(["--number", value]).exit_code == 0
+    for value in ["0", "4", "1.0", "not-a-number"]:
+        assert runner.run(["--number", value]).exit_code == 1
+    assert runner.run([]).exit_code == 0
+    assert seen == ["1", "03", "+2", " 1 ", None]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_integer_range_hook_can_be_disabled(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.range]
+base_type = "num"
+min = 1
+max = 3
+[cli]
+key = "Demo"
+args = [{key = "number", option = "--number", spec_type = "range"}]
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["number"]),
+                       default_backend=backend, pre_dispatch_hook=empty_pre_dispatch_hook)
+    assert runner.run(["--number", "not-a-number"]).exit_code == 0
+    assert runner.run(["--number", "4"]).exit_code == 0
+    assert seen == ["not-a-number", "4"]
+
+
+@pytest.mark.parametrize(("bounds", "valid", "invalid"), [
+    ("min = 0", ["0", "3"], ["-1"]),
+    ("max = 0", ["0", "-3"], ["1"]),
+    ("min = -2\nmax = -2", ["-2"], ["-3", "-1"]),
+])
+def test_integer_range_supports_single_or_equal_bounds(bounds, valid, invalid):
+    raw = CliDefParser().parse_from_toml_text(f"""
+[spec_types.range]
+base_type = "num"
+{bounds}
+[cli]
+key = "Demo"
+args = [{{key = "number", spec_type = "range"}}]
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    event = CliEvent(path=["Demo"], command=resolved, params={})
+    for value in valid:
+        event.params["number"] = value
+        assert validate_argument_spec_types(event) == {}
+    for value in invalid + [True, 1.0]:
+        event.params["number"] = value
+        assert "number" in validate_argument_spec_types(event)
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_integer_range_validates_each_value_and_bound_default(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.range]
+base_type = "num"
+min = 1
+max = 3
+[cli]
+key = "Demo"
+[cli.multiple]
+args = [{key = "numbers", option = "--numbers", spec_type = "range", mult = 2}]
+[cli.defaulted]
+args = [{key = "number", option = "--number", spec_type = "range", default = "4"}]
+[cli.bound]
+args = [{key = "number", spec_type = "range"}]
+bind = {number = 0}
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params),
+                       default_backend=backend)
+    assert runner.run(["multiple"]).exit_code == 0
+    assert runner.run(["multiple", "--numbers", "1", "03"]).exit_code == 0
+    assert runner.run(["multiple", "--numbers", "1", "4"]).exit_code == 1
+    assert runner.run(["defaulted"]).exit_code == 1
+    assert runner.run(["bound"]).exit_code == 1
+    assert len(seen) == 2
 
 
 @pytest.mark.parametrize("backend", ["argparse", "click"])
