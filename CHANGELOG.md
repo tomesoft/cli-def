@@ -5,6 +5,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - Unreleased
+
+### Added
+
+- Added `spec_type` references to argument definitions and reusable TOML
+  specification types with regex, choices, integer ranges, path existence
+  checks, and aliases
+- Added built-in TOML specification types and a registry for custom validators
+- Added pre-dispatch hooks with strict and permissive specification validation
+
+### Changed
+
+- The default pre-dispatch hook validates known specification types; unknown
+  types are warned and skipped by default
+
+---
+
 ## [0.2.1] - 2026-11-27
 
 ### Added

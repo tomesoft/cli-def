@@ -10,6 +10,13 @@ https://cli-def.tomesoft.net
 source:
 https://github.com/tomesoft/cli-def
 
+## What's new in 0.3.0
+
+- Reusable argument specification types defined in TOML or registered in Python
+- Regex, choices, integer ranges, path existence checks, and aliases
+- Pre-dispatch validation with strict or permissive handling of unknown types
+- Custom pre-dispatch hooks and built-in specification types
+
 ## What's new in 0.2.0
 
 - Introduced Resolved model layer

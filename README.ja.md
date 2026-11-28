@@ -10,6 +10,13 @@ https://cli-def.tomesoft.net
 ソースコード:
 https://github.com/tomesoft/cli-def
 
+## 0.3.0 の新機能
+
+- TOML 定義または Python 登録による再利用可能な引数の仕様型
+- 正規表現・選択肢・整数値域・パスの存在確認・別名
+- 未知の仕様型に対する strict / permissive のディスパッチ前検証
+- カスタムディスパッチ前フックと組み込み仕様型
+
 ## 0.2.0 の新機能
 
 - Resolved モデル層を導入
@@ -19,13 +26,6 @@ https://github.com/tomesoft/cli-def
 - 相対パス（`../`）のサポートを追加
 - ヘルプとダンプの出力を改善
 - `_early` 解析フェーズを導入
-
-## 0.3.0 の新機能（予定）
-
-- **spec_type 属性**: 引数値の仕様型（specification type）バリデーションをサポート
-  - カスタム仕様型の登録と実行時バリデーション
-  - 組み込み仕様型: `path`, `integer`, `port`
-  - ユーザアプリケーション固有の検証ルール定義に対応
 
 ## ✨ 機能
 
