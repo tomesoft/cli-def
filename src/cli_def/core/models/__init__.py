@@ -2,6 +2,7 @@
 # package marker
 
 from .common.mult_def import MultDef
+from .common.spec_type_def import SpecTypeDef
 from .spec_type import (
     SpecType,
     SpecTypeRegistry,
@@ -34,6 +35,7 @@ __all__ = [
     "MultDef",
 
     "SpecType",
+    "SpecTypeDef",
     "SpecTypeRegistry",
     "get_spec_type_registry",
     "reset_spec_type_registry",

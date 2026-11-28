@@ -184,6 +184,18 @@ across includes fail during loading/resolution; duplicates with the registry
 fail during validation. The hook does not transform values; registered
 validators receive the complete value when it is present.
 
+Specification types can instead declare non-empty string choices:
+
+```toml
+[spec_types.color]
+choices = ["red", "green", "blue"]
+```
+
+Arguments inherit these choices and may narrow them using their own `choices`.
+`choices` and `regex_pattern` cannot be combined. Both CLI backends enforce
+the resulting choices for explicit input even when the pre-dispatch hook is
+disabled; the standard hook also checks present default and bound values.
+
 ## 🖥 Interactive Mode (REPL)
 
 ```bash

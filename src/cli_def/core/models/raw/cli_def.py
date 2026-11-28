@@ -8,7 +8,7 @@ from .raw_node import CliDefNode
 from .executable_node import ExecutableNode
 from .command_def import CommandDef
 from .argument_def import ArgumentDef
-from ..spec_type import RegexSpec
+from ..common.spec_type_def import SpecTypeDef
 
 from ....basic.basic_types import PathLike
 
@@ -42,7 +42,7 @@ class CliDef(
             prompt: str|None = None,
             commands: Iterable[CommandDef]|None = None,
             include: Iterable[str]|None = None,
-            spec_types: Mapping[str, RegexSpec]|None = None,
+            spec_types: Mapping[str, SpecTypeDef]|None = None,
 
             bind: Mapping[str, Any]|None = None, # for parameter binding
             extra_defs: Mapping[str, Any]|None = None,
@@ -61,7 +61,7 @@ class CliDef(
         self._prompt: str|None = prompt
         self._commands: list[CommandDef]|None = list(commands) if commands is not None else None
         self._include: list[str]|None = list(include) if include is not None else None
-        self._spec_types: dict[str, RegexSpec] = dict(spec_types) if spec_types is not None else {}
+        self._spec_types: dict[str, SpecTypeDef] = dict(spec_types) if spec_types is not None else {}
         
         self.set_source(source)
 
@@ -79,7 +79,7 @@ class CliDef(
         return self._include or []
 
     @property
-    def spec_types(self) -> Mapping[str, RegexSpec]:
+    def spec_types(self) -> Mapping[str, SpecTypeDef]:
         return self._spec_types
 
     @property

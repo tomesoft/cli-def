@@ -9,7 +9,8 @@ from .executable_node import ResolvedExecutableNode
 from .argument_def import ResolvedArgumentDef
 from .command_def import ResolvedCommandDef
 from ..raw import CliDef
-from ..spec_type import RegexSpec
+from ..common.spec_type_def import SpecTypeDef
+from ..spec_type import SpecType, build_spec_type_validator
 
 
 # --------------------------------------------------------------------------------
@@ -36,7 +37,7 @@ class ResolvedCliDef(
 
             prompt: str|None = None,
             commands: Iterable[ResolvedCommandDef]|None = None,
-            spec_types: Mapping[str, RegexSpec]|None = None,
+            spec_types: Mapping[str, SpecTypeDef]|None = None,
 
             bound_params: Mapping[str, Any]|None = None,
             extra_defs: Mapping[str, Any]|None = None,
@@ -55,7 +56,12 @@ class ResolvedCliDef(
 
         self._prompt: str|None = prompt
         self._commands: list[ResolvedCommandDef]|None = list(commands) if commands is not None else None
-        self._spec_types: dict[str, RegexSpec] = dict(spec_types) if spec_types is not None else {}
+        self._spec_types: dict[str, SpecTypeDef] = dict(spec_types) if spec_types is not None else {}
+        self._spec_type_validators: dict[str, SpecType] = {}
+        for name, spec in self._spec_types.items():
+            if name != spec.key:
+                raise ValueError(f"Spec type key {spec.key!r} does not match mapping key {name!r}")
+            self._spec_type_validators[name] = build_spec_type_validator(spec)
         
         # fix commands' parents
         if self._commands:
@@ -75,8 +81,12 @@ class ResolvedCliDef(
         return self._commands or []
 
     @property
-    def spec_types(self) -> Mapping[str, RegexSpec]:
+    def spec_types(self) -> Mapping[str, SpecTypeDef]:
         return self._spec_types
+
+    @property
+    def spec_type_validators(self) -> Mapping[str, SpecType]:
+        return self._spec_type_validators
 
 
     def iter_children(self) -> Iterator[ResolvedCliDefNode]:

@@ -4,6 +4,7 @@ from typing import Any, Iterator, Mapping, Callable, Iterable, Sequence
 from typing import Protocol, TypeVar, Generic, Self
 
 from .common.mult_def import MultDef
+from .common.spec_type_def import SpecTypeDef
 
 
 TNode_co = TypeVar(
@@ -106,7 +107,7 @@ class ArgumentDefProtocol(Protocol):
     def is_flag(self) -> bool|None:
         ...
     @property
-    def spec_type(self) -> str|None:
+    def spec_type(self) -> SpecTypeDef|None:
         ...
 
 

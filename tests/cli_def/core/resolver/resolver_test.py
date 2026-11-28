@@ -7,6 +7,7 @@ from cli_def.core.models import (
     ResolvedCliDef,
     ResolvedArgumentDef,
     MultDef,
+    SpecTypeDef,
 )
 from cli_def.core.parser import (
     CliDefParser,
@@ -95,7 +96,7 @@ def test_cli_def_resolver_simple(simple_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = result.arguments[1]
     assert argdef1.key == "optional_option"
@@ -162,7 +163,7 @@ def test_cli_def_resolver_command(command_cli_def_path):
         assert arg.option == None
         assert arg.mult == MultDef(1, 1)
         assert arg.type == "str"
-        assert arg.spec_type == "path"
+        assert arg.spec_type == SpecTypeDef("path")
         assert len(arg.extra_defs) == 0
 
     a1 = cmd2.arguments[0]
@@ -260,7 +261,7 @@ def test_cli_def_resolver_command_w_template(command_w_template_cli_def_path):
         assert arg.option == None
         assert arg.mult == MultDef(1, 1)
         assert arg.type == "str"
-        assert arg.spec_type == "path"
+        assert arg.spec_type == SpecTypeDef("path")
         assert len(arg.extra_defs) == 0
 
     def check_a2(arg: ResolvedArgumentDef):
@@ -359,7 +360,7 @@ def test_cli_def_resolver_subcommand(subcommand_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd1_2.arguments[1]
     assert argdef1.key == "optional_option"
@@ -399,7 +400,7 @@ def test_cli_def_resolver_subcommand(subcommand_cli_def_path):
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
     assert argdef0.bound_value == "fixed"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd1_3.arguments[1]
     assert argdef1.key == "optional_option"
@@ -474,7 +475,7 @@ def test_cli_def_resolver_subcommand_w_template(subcommand_w_template_cli_def_pa
         assert arg.option == None
         assert arg.mult == MultDef(1, 1)
         assert arg.type == "str"
-        assert arg.spec_type == "path"
+        assert arg.spec_type == SpecTypeDef("path")
         assert len(arg.extra_defs) == 0
 
     def check_a2(arg: ResolvedArgumentDef):
@@ -551,7 +552,7 @@ def test_cli_def_resolver_subcommand_w_template(subcommand_w_template_cli_def_pa
         assert arg.option == None
         assert arg.mult == MultDef(1, 1)
         assert arg.type == "str"
-        assert arg.spec_type == "path"
+        assert arg.spec_type == SpecTypeDef("path")
         assert len(arg.extra_defs) == 0
 
     def check_a2_2(arg: ResolvedArgumentDef):
@@ -656,7 +657,7 @@ def test_cli_def_resolver_include(include_base_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = result.arguments[1]
     assert argdef1.key == "optional_option"

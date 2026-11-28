@@ -122,6 +122,37 @@ is loaded. A missing optional value is skipped and each element of a
 multiple-value argument is checked independently. Values are not transformed.
 Spec types from included files are merged by name; duplicate names are errors.
 
+Alternatively, a specification may declare a non-empty list of string choices:
+
+```toml
+[spec_types.color]
+choices = ["red", "green", "blue"]
+
+[cli]
+key = "MyApp"
+args = [{key = "color", option = "--color", spec_type = "color", choices = ["red", "green"]}]
+```
+
+`choices` and `regex_pattern` are mutually exclusive. The type's choices are
+inherited by arguments; argument choices may narrow the list but must be a
+subset. Flags cannot use string-valued specification choices. Both backends
+check explicit CLI values against the resulting argument choices, including
+when the pre-dispatch hook is disabled. The standard hook also checks present
+default and bound values and checks each element of a multiple-value argument.
+
+Parsed and resolved definitions are available as `SpecTypeDef` objects through
+`cli_def.spec_types`. Resolved definitions expose their validators
+separately through `resolved_cli_def.spec_type_validators`. `SpecTypeDef` has an
+optional `base_type` field, defaulting to `"any"`, reserved for future use; it
+does not affect validation or convert values, and `base_type` is not accepted
+in TOML yet.
+An argument's `spec_type` property is a `SpecTypeDef` or `None`. Arguments
+accept a name or a name-only `SpecTypeDef` as input; definitions with validation
+fields must instead be declared in `cli_def.spec_types`. Resolution replaces
+name-only references with matching declared definitions. References without a
+declaration retain their name and are looked up in the registry at validation
+time.
+
 The package also provides a TOML resource:
 
 ```toml
@@ -177,7 +208,7 @@ A custom `pre_dispatch_hook` replaces the standard hook; pass
 standard hook selected automatically, not a custom hook. When calling
 `validate_argument_spec_types` directly, its `mode` defaults to `"strict"`.
 Registered validators receive each present parameter value as a whole; the
-per-element rule above applies only to TOML regex specifications.
+per-element rule above applies to TOML regex and choice specifications.
 `transform_argument_values` supports registered types, not TOML regex
 specifications.
 

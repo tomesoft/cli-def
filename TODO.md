@@ -79,7 +79,6 @@ See [README](README.md) for overview.
 - Handler definition abstraction (HandlerDef)
 - Base types (str, int, etc.)
 - Spec types (e.g. PathSpec)
-  - Propagate spec type `choices` to argument choices
 - Constraint definitions
 
 ### Tooling

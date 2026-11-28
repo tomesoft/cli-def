@@ -7,9 +7,61 @@ from cli_def.core.parser import (
 )
 from cli_def.core.resolver import CliDefResolver
 from cli_def.core.models import (
+    ArgumentDef,
     CliDef,
     MultDef,
+    SpecTypeDef,
 )
+from cli_def.core.models.common.spec_type_def import SpecTypeDef as CommonSpecTypeDef
+from cli_def.core.models.spec_type import SpecTypeDef as SpecTypeDefCompat
+
+
+def test_spec_type_def_imports_refer_to_common_model():
+    assert SpecTypeDef is CommonSpecTypeDef is SpecTypeDefCompat
+
+
+@pytest.mark.parametrize("reference", [
+    "identifier",
+    SpecTypeDef("identifier"),
+    SpecTypeDef("identifier", base_type="any"),
+    SpecTypeDef("identifier", base_type=None),
+])
+def test_argument_normalizes_spec_type_reference(reference):
+    arg = ArgumentDef("name", spec_type=reference)
+    assert arg.spec_type is not None
+    assert arg.spec_type.key == "identifier"
+    assert ArgumentDef("other").spec_type is None
+
+
+def test_default_base_type_is_any_in_raw_and_resolved_definitions():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.identifier]
+regex_pattern = '[a-z]+'
+[cli]
+key = "Demo"
+args = [{key = "known", spec_type = "identifier"}, {key = "unknown", spec_type = "custom"}]
+""")
+    assert raw is not None
+    raw_spec = raw.arguments[0].spec_type
+    assert raw_spec is not None and raw_spec.base_type == "any"
+    assert raw.spec_types["identifier"].base_type == "any"
+    resolved = CliDefResolver().resolve(raw)
+    known_spec = resolved.arguments[0].spec_type
+    unknown_spec = resolved.arguments[1].spec_type
+    assert known_spec is not None and known_spec.base_type == "any"
+    assert unknown_spec is not None and unknown_spec.base_type == "any"
+
+
+@pytest.mark.parametrize("reference", [
+    SpecTypeDef("identifier", "[a-z]+"),
+    SpecTypeDef("identifier", base_type="str"),
+    SpecTypeDef("identifier", choices=["one"]),
+    42,
+])
+def test_argument_rejects_non_reference_spec_type(reference):
+    with pytest.raises(ValueError, match="spec_type"):
+        ArgumentDef("name", spec_type=reference)
+
 
 def data_path() -> Path:
     return Path(__file__).parent.parent.parent.parent / "data"
@@ -53,7 +105,12 @@ def include_base_cmd_cli_def_path():
 @pytest.mark.parametrize("definition, error", [
     ('regex_pattern = "["', "Invalid regex_pattern"),
     ("regex_pattern = 42", "must be a string"),
-    ('choices = ["a"]', "must contain only regex_pattern"),
+    ('regex_pattern = "[0-9]+"\nbase_type = "int"', "must contain exactly one"),
+    ('regex_pattern = "[a-z]+"\nchoices = ["a"]', "must contain exactly one"),
+    ("choices = []", "non-empty list of strings"),
+    ('choices = ["a", 1]', "non-empty list of strings"),
+    ('choices = "a"', "non-empty list of strings"),
+    ("unknown = true", "must contain exactly one"),
 ])
 def test_invalid_spec_type_definition_is_rejected(definition, error):
     source = f'[cli]\nkey = "Demo"\n[spec_types.identifier]\n{definition}\n'
@@ -70,14 +127,118 @@ def test_spec_types_are_merged_across_includes_and_resolved(tmp_path):
 [cli]
 key = "Demo"
 include = ["types.toml"]
+args = [{key = "name", spec_type = "identifier"}]
+[cli._template]
+args = [{key = "code", spec_type = "number"}]
+[cli.run]
+inherit_from = ["_template"]
 [spec_types.number]
 regex_pattern = '[0-9]+'
 """, encoding="utf-8")
     raw = CliDefParser().parse_from_toml(source)
     assert raw is not None
+    assert raw.spec_types["number"] == SpecTypeDef("number", "[0-9]+")
+    assert raw.arguments[0].spec_type == SpecTypeDef("identifier")
     resolved = CliDefResolver().resolve(raw)
     assert set(resolved.spec_types) == {"identifier", "number"}
-    assert resolved.spec_types["identifier"].validate("abc") == "abc"
+    assert resolved.spec_types["identifier"] == SpecTypeDef("identifier", "[a-z]+")
+    assert resolved.arguments[0].spec_type is resolved.spec_types["identifier"]
+    assert resolved.commands[0].arguments[0].spec_type is resolved.spec_types["number"]
+    assert resolved.spec_type_validators["identifier"].validate("abc") == "abc"
+
+
+def test_programmatic_spec_type_keeps_reserved_base_type_without_conversion():
+    definition = SpecTypeDef("number", "[0-9]+", base_type="int")
+    raw = CliDef("Demo", spec_types={"number": definition})
+    resolved = CliDefResolver().resolve(raw)
+    assert resolved.spec_types["number"] == definition
+    assert resolved.spec_type_validators["number"].validate("123") == "123"
+
+
+def test_programmatic_spec_type_rejects_mismatched_mapping_key():
+    raw = CliDef("Demo", spec_types={"number": SpecTypeDef("other", "[0-9]+")})
+    with pytest.raises(ValueError, match="does not match mapping key"):
+        CliDefResolver().resolve(raw)
+
+
+def test_programmatic_spec_type_rejects_invalid_regex_on_resolution():
+    raw = CliDef("Demo", spec_types={"number": SpecTypeDef("number", "[")})
+    with pytest.raises(ValueError, match="Invalid regex_pattern"):
+        CliDefResolver().resolve(raw)
+
+
+def test_programmatic_spec_type_rejects_reference_as_definition():
+    raw = CliDef("Demo", spec_types={"number": SpecTypeDef("number")})
+    with pytest.raises(ValueError, match="must contain exactly one"):
+        CliDefResolver().resolve(raw)
+
+
+@pytest.mark.parametrize("spec", [
+    SpecTypeDef("word", choices=[]),
+    SpecTypeDef("word", regex_pattern="[a-z]+", choices=["a"]),
+])
+def test_programmatic_invalid_choice_definition_is_rejected(spec):
+    with pytest.raises(ValueError):
+        CliDefResolver().resolve(CliDef("Demo", spec_types={"word": spec}))
+
+
+def test_choice_definitions_are_immutable_and_references_resolve():
+    choices = ["one", "two"]
+    definition = SpecTypeDef("word", choices=choices)
+    choices.append("three")
+    raw = CliDef("Demo", arguments=[ArgumentDef("name", spec_type="word")],
+                 spec_types={"word": definition})
+    resolved = CliDefResolver().resolve(raw)
+    assert definition.choices == ("one", "two")
+    assert resolved.arguments[0].spec_type is definition
+    inherited_choices = resolved.arguments[0].choices
+    assert inherited_choices is not None
+    assert list(inherited_choices) == ["one", "two"]
+
+
+def test_argument_choices_must_narrow_spec_type_choices():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green", "blue"]
+[cli]
+key = "Demo"
+args = [{key = "color", spec_type = "color", choices = ["red", "yellow"]}]
+""")
+    assert raw is not None
+    with pytest.raises(ValueError, match="subset of spec type"):
+        CliDefResolver().resolve(raw)
+
+
+def test_choice_spec_cannot_be_used_for_a_flag():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green"]
+[cli]
+key = "Demo"
+args = [{key = "color", option = "--color", is_flag = true, spec_type = "color"}]
+""")
+    assert raw is not None
+    with pytest.raises(ValueError, match="cannot use string choices with a flag"):
+        CliDefResolver().resolve(raw)
+
+
+def test_resolver_does_not_reuse_definitions_from_previous_cli():
+    resolver = CliDefResolver()
+    declared = CliDefParser().parse_from_toml_text("""
+[spec_types.word]
+regex_pattern = '[a-z]+'
+[cli]
+key = "One"
+args = [{key = "value", spec_type = "word"}]
+""")
+    undeclared = CliDefParser().parse_from_toml_text("""
+[cli]
+key = "Two"
+args = [{key = "value", spec_type = "word"}]
+""")
+    assert declared is not None and undeclared is not None
+    assert resolver.resolve(declared).arguments[0].spec_type == SpecTypeDef("word", "[a-z]+")
+    assert resolver.resolve(undeclared).arguments[0].spec_type == SpecTypeDef("word")
 
 
 def test_duplicate_spec_types_in_includes_are_rejected(tmp_path):
@@ -116,7 +277,7 @@ include = ["builtin:spec_types.toml"]
 """)
     assert raw is not None
     resolved = CliDefResolver().resolve(raw)
-    spec = resolved.spec_types[name]
+    spec = resolved.spec_type_validators[name]
     for value in valid:
         assert spec.validate(value) == value
     for value in invalid:
@@ -138,8 +299,8 @@ include = ["builtin:spec_types.toml", "custom.toml"]
     raw = CliDefParser().parse_from_toml(source)
     assert raw is not None
     resolved = CliDefResolver().resolve(raw)
-    assert resolved.spec_types["ascii_identifier"].validate("A1") == "A1"
-    assert resolved.spec_types["custom"].validate("12") == "12"
+    assert resolved.spec_type_validators["ascii_identifier"].validate("A1") == "A1"
+    assert resolved.spec_type_validators["custom"].validate("12") == "12"
 
 
 @pytest.mark.parametrize("includes", [
@@ -203,7 +364,7 @@ def test_cli_def_parser_simple(simple_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = result.arguments[1]
     assert argdef1.key == "optional_option"
@@ -270,7 +431,7 @@ def test_cli_def_parser_command(command_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = cmd2.arguments[1]
     assert argdef1.key == "optional_option"
@@ -368,7 +529,7 @@ def test_cli_def_parser_command_w_template(command_w_template_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = cmd_tmpl_1.arguments[1]
     assert argdef1.key == "optional_option"
@@ -435,7 +596,7 @@ def test_cli_def_parser_subcommand(subcommand_cli_def_path):
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd1_2.arguments[1]
     assert argdef1.key == "optional_option"
@@ -523,7 +684,7 @@ def test_cli_def_parser_subcommand_w_template(subcommand_w_template_cli_def_path
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd1_tmpl_1.arguments[1]
     assert argdef1.key == "optional_option"
@@ -597,7 +758,7 @@ def test_cli_def_parser_subcommand_w_template(subcommand_w_template_cli_def_path
     assert argdef0.option == None
     assert argdef0.mult == MultDef(1, 1)
     assert argdef0.type == "str"
-    assert argdef0.spec_type == "path"
+    assert argdef0.spec_type == SpecTypeDef("path")
     assert len(argdef0.extra_defs) == 0
     argdef1 = subcmd2_0.arguments[1]
     assert argdef1.key == "optional_option2"

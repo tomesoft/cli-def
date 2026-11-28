@@ -6,6 +6,7 @@ from typing import Any, Iterator, Mapping, Iterable, Sequence
 from .resolved_node import ResolvedCliDefNode
 from .resolved_protocols import ResolvedArgumentDefProtocol
 from ..common.mult_def import MultDef
+from ..common.spec_type_def import SpecTypeDef
 from ..raw.argument_def import ArgumentDef
 
 
@@ -50,7 +51,7 @@ class ResolvedArgumentDef(
             choices: Iterable[Any]|None = None,
             default: Any|None = None,
             is_flag: bool|None = None,
-            spec_type: str|None = None,
+            spec_type: str|SpecTypeDef|None = None,
 
             bound_value: Any|None = BOUND_VALUE_SENTINEL,
             extra_defs: Mapping[str, Any]|None = None,
@@ -69,7 +70,10 @@ class ResolvedArgumentDef(
         self._choices: list[Any]|None = list(choices) if choices is not None else None
         self._default: Any|None = default
         self._is_flag: bool|None = is_flag
-        self._spec_type: str|None = spec_type
+        self._spec_type: SpecTypeDef|None = (
+            SpecTypeDef.from_reference(spec_type) if isinstance(spec_type, str)
+            else spec_type
+        )
 
         # fix mult
         tmp_mult: MultDef|None = MultDef.from_any(mult) if mult is not None else None
@@ -113,7 +117,7 @@ class ResolvedArgumentDef(
     def is_flag(self) -> bool|None:
         return self._is_flag
     @property
-    def spec_type(self) -> str|None:
+    def spec_type(self) -> SpecTypeDef|None:
         return self._spec_type
 
     @property

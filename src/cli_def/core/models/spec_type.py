@@ -4,6 +4,9 @@ from typing import Any, Protocol, Callable, Dict, Optional, Literal
 from abc import ABC, abstractmethod
 import re
 
+from .common.spec_type_def import SpecTypeDef as SpecTypeDef
+from .builtin_spec_types import ChoiceSpec
+
 SpecTypeValidationMode = Literal["strict", "permissive"]
 
 
@@ -57,6 +60,30 @@ class RegexSpec:
 
     def describe(self) -> str:
         return f"Matches {self.pattern!r}"
+
+
+class StringChoiceSpec(ChoiceSpec):
+    """A choice validator that does not convert values to strings."""
+
+    def validate(self, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError(f"Expected a string in {self.choices!r}")
+        return super().validate(value)
+
+
+def build_spec_type_validator(definition: SpecTypeDef) -> SpecType:
+    pattern, choices = definition.regex_pattern, definition.choices
+    if (pattern is None) == (choices is None):
+        raise ValueError(
+            f"spec type {definition.key!r} must contain exactly one of regex_pattern or choices"
+        )
+    if pattern is not None:
+        if not isinstance(pattern, str):
+            raise ValueError(f"regex_pattern for spec type {definition.key!r} must be a string")
+        return RegexSpec(definition.key, pattern)
+    if choices is None or not choices or any(not isinstance(value, str) for value in choices):
+        raise ValueError(f"choices for spec type {definition.key!r} must be a non-empty list of strings")
+    return StringChoiceSpec(list(choices))
 
 
 # --------------------------------------------------------------------------------

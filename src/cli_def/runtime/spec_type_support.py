@@ -13,7 +13,7 @@ from ..core.models import (
     ResolvedCliDefNode,
     get_spec_type_registry,
 )
-from ..core.models.spec_type import RegexSpec, SpecTypeValidationMode
+from ..core.models.spec_type import SpecTypeValidationMode
 from .dispatcher import PreDispatchError
 from .event import CliEvent
 
@@ -48,13 +48,16 @@ def validate_argument_spec_types(
     while isinstance(node, ResolvedCliDefNode) and node.parent is not None:
         node = node.parent
     spec_types = node.spec_types if isinstance(node, ResolvedCliDef) else {}
+    spec_type_validators = node.spec_type_validators if isinstance(node, ResolvedCliDef) else {}
     for name in spec_types:
         if registry.has(name):
             raise ValueError(f"Duplicate spec type: {name!r} in TOML and registry")
     
     for arg_def in command.arguments:
-        if arg_def.spec_type is None:
+        spec_type = arg_def.spec_type
+        if spec_type is None:
             continue
+        spec_type_name = spec_type.key
         
         param_key = arg_def.key
         value_key = param_key
@@ -74,28 +77,30 @@ def validate_argument_spec_types(
             continue
         
         try:
-            spec = spec_types.get(arg_def.spec_type)
-            if isinstance(spec, RegexSpec):
-                if isinstance(param_value, (list, tuple)) and arg_def.mult.upper != 1:
-                    for value in param_value:
-                        spec.validate(value)
-                else:
-                    spec.validate(param_value)
-            elif registry.has(arg_def.spec_type):
-                registry.validate(arg_def.spec_type, param_value)
+            spec = spec_type_validators.get(spec_type_name)
+            if spec is not None:
+                values = (param_value if isinstance(param_value, (list, tuple))
+                          and arg_def.mult.upper != 1 else (param_value,))
+                for value in values:
+                    spec.validate(value)
+                    if (spec_type.choices is not None and arg_def.choices is not None
+                            and value not in arg_def.choices):
+                        raise ValueError(f"Value {value!r} not in choices: {arg_def.choices!r}")
+            elif registry.has(spec_type_name):
+                registry.validate(spec_type_name, param_value)
             elif mode == "strict":
-                raise ValueError(f"Unknown spec type: {arg_def.spec_type!r}")
+                raise ValueError(f"Unknown spec type: {spec_type_name!r}")
             else:
                 logging.warning(
                     "Skipping validation for %s: unknown spec type %r",
-                    param_key, arg_def.spec_type,
+                    param_key, spec_type_name,
                 )
         except ValueError as e:
             error_msg = str(e)
             errors[param_key] = error_msg
             logging.warning(
                 f"spec_type validation failed for {param_key} "
-                f"({arg_def.spec_type}): {error_msg}"
+                f"({spec_type_name}): {error_msg}"
             )
     
     return errors
@@ -146,7 +151,8 @@ def transform_argument_values(
         return transformed
     
     for arg_def in command.arguments:
-        if arg_def.spec_type is None:
+        spec_type = arg_def.spec_type
+        if spec_type is None:
             continue
         
         param_key = arg_def.key
@@ -157,11 +163,11 @@ def transform_argument_values(
         
         # Transform the value - this may raise ValueError
         try:
-            transformed[param_key] = registry.validate(arg_def.spec_type, param_value)
+            transformed[param_key] = registry.validate(spec_type.key, param_value)
         except ValueError as e:
             raise ValueError(
                 f"spec_type validation failed for {param_key} "
-                f"({arg_def.spec_type}): {e}"
+                f"({spec_type.key}): {e}"
             ) from e
     
     return transformed

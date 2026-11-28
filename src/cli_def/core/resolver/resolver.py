@@ -21,6 +21,7 @@ from ..models.resolved import (
     ResolvedCommandDef,
     ResolvedArgumentDef,
 )
+from ..models.common.spec_type_def import SpecTypeDef
 
 from ..parser import CliDefParser
 
@@ -29,6 +30,7 @@ class CliDefResolver:
     def __init__(self):
         self.defpath_mapping: dict[str, CliDefNode]|None = None
         self._resolving_commands: set[int] = set()
+        self._spec_types: Mapping[str, SpecTypeDef] = {}
 
     def resolve_include(self, cli_def: CliDef) -> CliDef:
 
@@ -93,6 +95,7 @@ class CliDefResolver:
 
         # 1) resolve_include
         cli_def = self.resolve_include(cli_def_base)
+        self._spec_types = cli_def.spec_types
 
 
         self.defpath_mapping = {
@@ -235,6 +238,19 @@ class CliDefResolver:
 
     def resolve_argumentDef(self, argDef: ArgumentDef) -> ResolvedArgumentDef:
         #known, remaining = ResolvedArgumentDef.split_mapping(vars(argDef))
+        spec_type = argDef.spec_type
+        if spec_type is not None:
+            spec_type = self._spec_types.get(spec_type.key, spec_type)
+        choices = argDef.choices
+        if spec_type is not None and spec_type.choices is not None:
+            if argDef.is_flag:
+                raise ValueError(f"Argument {argDef.key!r} cannot use string choices with a flag")
+            if choices is None:
+                choices = spec_type.choices
+            elif any(choice not in spec_type.choices for choice in choices):
+                raise ValueError(
+                    f"Argument {argDef.key!r} choices must be a subset of spec type {spec_type.key!r}"
+                )
         resolved_argDef = ResolvedArgumentDef(
             argDef.key,
             definition=argDef,
@@ -244,10 +260,10 @@ class CliDefResolver:
             aliases=argDef.aliases,
             type=argDef.type,
             mult=argDef.mult,
-            choices=argDef.choices,
+            choices=choices,
             default=argDef.default,
             is_flag=argDef.is_flag,
-            spec_type=argDef.spec_type,
+            spec_type=spec_type,
             extra_defs=argDef.extra_defs,
             )
         #print(f"@@@@ resolve_argumentDef remaining: {remaining}")

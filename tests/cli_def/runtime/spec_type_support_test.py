@@ -6,6 +6,9 @@ from typing import Any
 from cli_def.core.parser import CliDefParser
 from cli_def.core.resolver import CliDefResolver
 from cli_def.core.models import (
+    ArgumentDef,
+    CliDef,
+    SpecTypeDef,
     SpecTypeRegistry,
     get_spec_type_registry,
     reset_spec_type_registry,
@@ -92,7 +95,7 @@ def test_validate_argument_spec_types_with_custom_registry():
     
     mock_command = Mock()
     mock_arg1 = Mock()
-    mock_arg1.spec_type = "uppercase"
+    mock_arg1.spec_type = SpecTypeDef("uppercase")
     mock_arg1.key = "text"
     mock_command.arguments = [mock_arg1]
     
@@ -123,7 +126,7 @@ def test_transform_argument_values():
     
     mock_command = Mock()
     mock_arg1 = Mock()
-    mock_arg1.spec_type = "uppercase"
+    mock_arg1.spec_type = SpecTypeDef("uppercase")
     mock_arg1.key = "text"
     mock_command.arguments = [mock_arg1]
     
@@ -149,7 +152,7 @@ def test_transform_argument_values_error():
     
     mock_command = Mock()
     mock_arg1 = Mock()
-    mock_arg1.spec_type = "uppercase"
+    mock_arg1.spec_type = SpecTypeDef("uppercase")
     mock_arg1.key = "text"
     mock_command.arguments = [mock_arg1]
     
@@ -175,7 +178,7 @@ def test_validate_with_missing_parameters():
     
     mock_command = Mock()
     mock_arg1 = Mock()
-    mock_arg1.spec_type = "uppercase"
+    mock_arg1.spec_type = SpecTypeDef("uppercase")
     mock_arg1.key = "text"
     mock_command.arguments = [mock_arg1]
     
@@ -200,7 +203,7 @@ def test_validate_with_unknown_spec_type():
     
     mock_command = Mock()
     mock_arg1 = Mock()
-    mock_arg1.spec_type = "unknown_spec"
+    mock_arg1.spec_type = SpecTypeDef("unknown_spec")
     mock_arg1.key = "text"
     mock_command.arguments = [mock_arg1]
     
@@ -340,6 +343,144 @@ bind = {where = "bad-value"}
     no_hook = CliRunner(raw, fallback_handler=handler, default_backend=backend,
                         pre_dispatch_hook=empty_pre_dispatch_hook, spec_type_mode="strict")
     assert no_hook.run(["search", "--where", "valid!"]).exit_code == 0
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_programmatic_spec_type_base_type_is_metadata_only(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDef(
+        "Demo",
+        arguments=[ArgumentDef("value", spec_type="word")],
+        spec_types={"word": SpecTypeDef("word", "[a-z]+", base_type="int")},
+    )
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["value"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend)
+    assert runner.run(["abc"]).exit_code == 0
+    assert runner.run(["123"]).exit_code == 1
+    assert seen == ["abc"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("hook", [default_pre_dispatch_hook, empty_pre_dispatch_hook])
+def test_choice_spec_is_inherited_and_enforced_by_both_parsers(backend, hook):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green", "blue"]
+[cli]
+key = "Demo"
+args = [{key = "color", option = "--color", spec_type = "color", choices = ["red", "green"]}]
+""")
+    assert raw is not None
+    seen = []
+
+    def handler(event):
+        seen.append(event.params["color"])
+        return CliHandlerResult.make_result(event)
+
+    runner = CliRunner(raw, fallback_handler=handler, default_backend=backend,
+                       pre_dispatch_hook=hook)
+    assert runner.cli_def_resolved.arguments[0].choices == ["red", "green"]
+    assert runner.run(["--color", "red"]).exit_code == 0
+    if backend == "argparse":
+        with pytest.raises(SystemExit):
+            runner.run(["--color", "blue"])
+    else:
+        assert runner.run(["--color", "blue"]).exit_code != 0
+    assert seen == ["red"]
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_choice_spec_multiple_values_and_optional_omission(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green"]
+[cli]
+key = "Demo"
+args = [{key = "colors", option = "--colors", spec_type = "color", mult = 2}]
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params),
+                       default_backend=backend)
+    assert runner.run([]).exit_code == 0
+    assert runner.run(["--colors", "red", "green"]).exit_code == 0
+    if backend == "argparse":
+        with pytest.raises(SystemExit):
+            runner.run(["--colors", "red", "blue"])
+    else:
+        assert runner.run(["--colors", "red", "blue"]).exit_code != 0
+    assert len(seen) == 2
+
+
+def test_choice_spec_checks_bound_values_against_narrowed_choices():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green"]
+[cli]
+key = "Demo"
+args = [{key = "color", spec_type = "color", choices = ["red"]}]
+bind = {color = "green"}
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    event = CliEvent(path=["Demo"], command=resolved, params={"color": "green"})
+    assert "color" in validate_argument_spec_types(event)
+    event.params["color"] = "red"
+    assert validate_argument_spec_types(event) == {}
+    event.params["color"] = 1
+    assert "color" in validate_argument_spec_types(event)
+
+
+def test_choice_spec_conflicting_with_registry_is_rejected():
+    get_spec_type_registry().register("color", UppercaseSpec())
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green"]
+[cli]
+key = "Demo"
+""")
+    assert raw is not None
+    result = CliRunner(raw).run([])
+    assert result.exit_code == 1
+    message = result.results[0].message
+    assert message is not None
+    assert "Duplicate spec type: 'color'" in message
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_choice_spec_rejects_invalid_default_and_bound_values(backend):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.color]
+choices = ["red", "green"]
+[cli]
+key = "Demo"
+[cli.defaulted]
+args = [{key = "color", option = "--color", spec_type = "color", choices = ["red"], default = "green"}]
+[cli.bound]
+args = [{key = "color", spec_type = "color", choices = ["red"]}]
+bind = {color = "green"}
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params),
+                       default_backend=backend)
+    assert runner.run(["defaulted"]).exit_code != 0
+    assert runner.run(["bound"]).exit_code != 0
+    assert seen == []
+    assert runner.run(["defaulted", "--color", "red"]).exit_code == 0
+    assert seen == [{"color": "red"}]
 
 
 @pytest.mark.parametrize("backend", ["argparse", "click"])

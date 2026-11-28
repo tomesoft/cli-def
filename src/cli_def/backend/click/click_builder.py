@@ -131,6 +131,9 @@ class ClickBuilder(BuilderProtocol):
 
 
     def _build_param(self, arg: ResolvedArgumentDef) -> click.Parameter:
+        choice_type = None
+        if arg.spec_type is not None and arg.spec_type.choices is not None and arg.choices is not None:
+            choice_type = click.Choice(arg.choices)
         if arg.option:
             # option
             param = click.Option(
@@ -138,6 +141,7 @@ class ClickBuilder(BuilderProtocol):
                 help=arg.help,
                 default=arg.default,
                 is_flag=arg.is_flag or False,
+                type=choice_type,
             )
             param.name = arg.key
             self.apply_mult(param, arg.mult)
@@ -146,6 +150,7 @@ class ClickBuilder(BuilderProtocol):
             kwargs = self.to_kwargs_for_positional(arg.mult)
             param = click.Argument(
                 param_decls=[arg.key],
+                type=choice_type,
                 **kwargs
             )
 

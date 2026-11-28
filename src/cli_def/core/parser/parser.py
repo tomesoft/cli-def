@@ -11,8 +11,9 @@ from ..models import (
     CommandDef,
     ArgumentDef,
     MultDef,
+    SpecTypeDef,
 )
-from ..models.spec_type import RegexSpec
+from ..models.spec_type import build_spec_type_validator
 
 from ...basic.basic_types import PathLike
 
@@ -101,19 +102,26 @@ class CliDefParser:
         return cliDef
 
 
-    def parse_spec_types(self, definitions: Any) -> dict[str, RegexSpec]:
+    def parse_spec_types(self, definitions: Any) -> dict[str, SpecTypeDef]:
         if not isinstance(definitions, Mapping):
             raise ValueError("spec_types must be a table")
-        result: dict[str, RegexSpec] = {}
+        result: dict[str, SpecTypeDef] = {}
         for name, definition in definitions.items():
             if not isinstance(name, str) or not name:
                 raise ValueError("spec type names must be non-empty strings")
-            if not isinstance(definition, Mapping) or set(definition) != {"regex_pattern"}:
-                raise ValueError(f"spec type {name!r} must contain only regex_pattern")
-            pattern = definition["regex_pattern"]
-            if not isinstance(pattern, str):
-                raise ValueError(f"regex_pattern for spec type {name!r} must be a string")
-            result[name] = RegexSpec(name, pattern)
+            if not isinstance(definition, Mapping) or set(definition) not in (
+                    {"regex_pattern"}, {"choices"}):
+                raise ValueError(
+                    f"spec type {name!r} must contain exactly one of regex_pattern or choices"
+                )
+            if "choices" in definition and not isinstance(definition["choices"], list):
+                raise ValueError(f"choices for spec type {name!r} must be a non-empty list of strings")
+            spec = SpecTypeDef(
+                key=name, regex_pattern=definition.get("regex_pattern"),
+                choices=definition.get("choices"),
+            )
+            build_spec_type_validator(spec)
+            result[name] = spec
         return result
 
 
@@ -125,11 +133,6 @@ class CliDefParser:
             if remaining:
                 argDef._extra_defs.update(remaining)
             argDefs.append(argDef)
-            # argDef = ArgumentDef.from_mapping(mapping)
-            # if argDef.key:
-            #     argDefs.append(argDef)
-            # else:
-            #     logging.warning(f"key not found {argDefs}")
         return argDefs
 
 
