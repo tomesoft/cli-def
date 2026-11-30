@@ -138,6 +138,7 @@ class ClickBuilder(BuilderProtocol):
                 help=arg.help,
                 default=arg.default,
                 is_flag=arg.is_flag or False,
+                multiple=arg.get_action() == "append",
             )
             param.name = arg.key
             self.apply_mult(param, arg.mult)

@@ -65,6 +65,29 @@ def test_argparse_builder_hello_world(hello_world_cli_def_path):
     assert "John" in parsed.your_name
 
 
+def test_argparse_builder_repeatable_option_action():
+    cli_def = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "run": {
+                "args": [{
+                    "key": "exclude",
+                    "option": "--exclude",
+                    "mult": "1",
+                    "type": "str",
+                    "action": "append",
+                }],
+            },
+        },
+    })
+    resolved = CliDefResolver().resolve(cli_def)
+    parser = ArgparseBuilder().build(resolved)
+
+    parsed = parser.parse_args(["run", "--exclude", "one", "--exclude", "two"])
+
+    assert parsed.exclude == ["one", "two"]
+
+
 @pytest.mark.parametrize("standalone", [False, True])
 @pytest.mark.parametrize("help_flag", ["-h", "--help"])
 def test_command_can_forward_help(standalone, help_flag):

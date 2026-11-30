@@ -149,9 +149,9 @@ class ResolvedArgumentDef(
 
 
     def get_action(self) -> str | None:
+        if "action" in self.extra_defs:
+            return self.extra_defs["action"]
         if self.is_flag:
-            if "action" in self.extra_defs:
-                return self.extra_defs["action"]
             if self.default is not None and self.default == True:
                 return "store_false"
             return "store_true"

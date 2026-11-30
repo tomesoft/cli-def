@@ -153,7 +153,7 @@ class CliDispatcher:
 
             # unbox if mult definition is (1,1)
             if mult.is_fixed and mult.lower == 1:
-                if isinstance(v, list):
+                if isinstance(v, list) and arg.get_action() != "append":
                     result[k] = v[0] if v else None
                 else:
                     result[k] = v
