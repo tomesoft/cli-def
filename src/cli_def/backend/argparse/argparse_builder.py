@@ -124,6 +124,9 @@ class ArgparseBuilder(BuilderProtocol):
                 if argDef.aliases:
                     name_or_flags.extend(argDef.aliases)
                 name_or_flags.append(argDef.option)
+                option_kwargs = {}
+                if argDef.get_action():
+                    option_kwargs["action"] = argDef.get_action()
                 action = parser.add_argument(
                     *name_or_flags,
                     dest=argDef.get_dest(),
@@ -131,6 +134,7 @@ class ArgparseBuilder(BuilderProtocol):
                     default=argDef.default,
                     nargs=self.to_nargs(argDef.mult),
                     help=argDef.help,
+                    **option_kwargs,
                 )
 
             actions.append(action)
