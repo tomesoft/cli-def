@@ -5,6 +5,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.2] - 2026-12-01
+
+### Changed
+
+- Reject `action = "append"` with `mult = "1..*"` for value-taking options;
+  `validate` reports `E_ARG_COMBINATION_ERROR`
+- Return a nonzero exit code when `validate` reports errors
+
+### Fixed
+
+- Preserve repeatable option values through argparse and dispatch; support
+  repeatable options in the Click backend
+
+---
+
 ## [0.2.1] - 2026-11-27
 
 ### Added
