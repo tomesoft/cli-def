@@ -46,6 +46,34 @@ def test_dispatcher_normalizes_fixed_and_bound_parameters():
     }
 
 
+@pytest.mark.parametrize(
+    "backend,expected,omitted",
+    [("argparse", ["one", "two"], None), ("click", ("one", "two"), ())],
+)
+def test_repeatable_option_reaches_handler(backend, expected, omitted):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "run": {"args": [{
+                "key": "exclude",
+                "option": "--exclude",
+                "mult": "1",
+                "action": "append",
+            }]},
+        },
+    })
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, default_backend=backend,
+                       fallback_handler=lambda event: seen.append(event.params["exclude"]))
+
+    assert runner.run(["run", "--exclude", "one", "--exclude", "two"]).exit_code == 0
+    assert runner.run(["run"]).exit_code == 0
+    assert seen == [expected, omitted]
+
+
 def test_dispatcher_dispatches_click_event_and_normalizes_result():
     resolved = prepare_cli_def()
     captured = []

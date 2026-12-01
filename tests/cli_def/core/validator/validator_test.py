@@ -130,3 +130,28 @@ def test_cli_def_validator_validate(validation_cli_def_path):
     assert CliDefValidationCode.E_CMD_DUPLICATE_OPTION in validator.errors
     assert CliDefValidationCode.E_CMD_CONFLICT_ALIAS in validator.errors
 
+
+@pytest.mark.parametrize("mult", ["1..*", "+"])
+def test_validator_reports_invalid_append_combination(mult):
+    raw = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "run": {"args": [
+                {"key": "exclude", "option": "--exclude", "mult": mult, "action": "append"},
+                {"key": "include", "option": "--include", "mult": mult, "action": "append"},
+            ]},
+        },
+    })
+    assert raw is not None
+    resolved = CliDefResolver(validate_combinations=False).resolve(raw)
+    validator = CliDefValidator()
+    validator.validate_cli(resolved)
+
+    assert [record.code for record in validator.records] == [
+        CliDefValidationCode.E_ARG_COMBINATION_ERROR,
+        CliDefValidationCode.E_ARG_COMBINATION_ERROR,
+    ]
+    assert [record.node.defpath for record in validator.records] == [
+        "/tool/run/exclude", "/tool/run/include",
+    ]
+

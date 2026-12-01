@@ -61,6 +61,41 @@ def prepare_raw_cli_def(path: Path) -> CliDef:
     return raw_cli_def
 
 
+@pytest.mark.parametrize("mult", ["1..*", "+", [1, None]])
+def test_repeatable_option_rejects_unbounded_one_or_more(mult):
+    cli_def = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "run": {"args": [{
+                "key": "exclude",
+                "option": "--exclude",
+                "mult": mult,
+                "action": "append",
+            }]},
+        },
+    })
+    assert cli_def is not None
+    with pytest.raises(ValueError, match=r"exclude.*action='append'.*mult='1\.\.\*'"):
+        CliDefResolver().resolve(cli_def)
+
+
+@pytest.mark.parametrize("mult,action", [("1", "append"), ("1..*", None)])
+def test_other_option_multiplicities_remain_valid(mult, action):
+    cli_def = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "run": {"args": [{
+                "key": "exclude",
+                "option": "--exclude",
+                "mult": mult,
+                "action": action,
+            }]},
+        },
+    })
+    assert cli_def is not None
+    CliDefResolver().resolve(cli_def)
+
+
 
 def test_cli_def_resolver_minimum(minimum_cli_def_path):
     raw_cli_def = prepare_raw_cli_def(minimum_cli_def_path)

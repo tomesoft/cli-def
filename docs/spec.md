@@ -94,9 +94,22 @@ args = [
 |option|str|optional|CLIオプション (指定がない場合には positional argument として扱う)
 |aliases|list[str]|optional|オプションの別名(典型的にはshort version)
 |is_flag|bool|optional|trueならフラグ(*1)
+|action|str|optional|`append` で値を取るオプションの繰り返し指定を許可
 |choices|list[Any]|optional|選択肢リスト
 |default|Any|optional|デフォルト値
 |help|str|optional|ヘルプ
+
+For a repeatable option that takes one value per occurrence, use
+`mult = "1"` with `action = "append"`. Argparse returns a list, while Click
+returns a tuple. Without a default, omission yields `None` and an empty tuple,
+respectively.
+With `mult = "*"`, the backends differ in how many values each occurrence
+consumes; prefer `mult = "1"` for portable definitions.
+
+For value-taking options, `action = "append"` cannot be combined with
+`mult = "1..*"` (including its equivalent `mult = "+"`).
+Normal resolution raises `ValueError` for this combination; `cli-def validate`
+reports it as `E_ARG_COMBINATION_ERROR` and exits with an error.
 
 (*1) If is_flag is true:
 
