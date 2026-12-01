@@ -230,6 +230,31 @@ def test_click_builder_command(command_cli_def_path):
     assert result.exit_code == 0, result.output
 
 
+def test_click_hidden_command_is_executable_but_not_listed():
+    cli_def = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "public": {"help": "Public command"},
+            "plumbing": {
+                "help": "Plumbing command",
+                "visibility": "hidden",
+            },
+        },
+    })
+    resolved = CliDefResolver().resolve(cli_def)
+    cli = ClickBuilder().build(resolved)
+    runner = CliRunner()
+
+    help_result = runner.invoke(cli, ["--help"])
+    hidden_result = runner.invoke(cli, ["plumbing"])
+
+    assert help_result.exit_code == 0, help_result.output
+    assert "public" in help_result.output
+    assert "plumbing" not in help_result.output
+    assert hidden_result.exit_code == 0, hidden_result.output
+    assert "/tool/plumbing" in hidden_result.output
+
+
 def test_click_builder_command_w_template(command_w_template_cli_def_path):
     cliDef = prepare_cli_def(command_w_template_cli_def_path)
     assert cliDef is not None

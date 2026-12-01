@@ -32,6 +32,7 @@ class CliDefDumper:
     COL_DEFAULT    = "default"
     COL_CHOICES    = "choices"
     COL_HELP       = "help"
+    COL_VISIBILITY = "visibility"
     COL_ENTRYPOINT = "entrypoint"
     COL_BIND       = "bind" # bind spec
     COL_BOUND      = "bound" # bound parameters
@@ -40,14 +41,14 @@ class CliDefDumper:
        COL_KEY, COL_CLS, COL_OPTION,
        COL_MULT, COL_TYPE, COL_DEFAULT,
        COL_CHOICES, COL_BIND,
-       COL_HELP, COL_ENTRYPOINT,
+       COL_HELP, COL_VISIBILITY, COL_ENTRYPOINT,
     ]
 
     COL_KEYS_FULL_FOR_RESOLVED = [
        COL_KEY, COL_CLS, COL_OPTION,
        COL_MULT, COL_TYPE, COL_DEFAULT,
        COL_CHOICES, COL_BOUND,
-       COL_HELP, COL_ENTRYPOINT,
+       COL_HELP, COL_VISIBILITY, COL_ENTRYPOINT,
     ]
 
     COL_KEYS_FOR_HELP = [
@@ -91,11 +92,20 @@ class CliDefDumper:
             cli_def_node: CliDefNode|ResolvedCliDefNode,
             *,
             col_keys: Iterable[str],
+            include_hidden: bool = True,
         ) -> Sequence[RowRecord]:
 
         row_records: list[RowRecord] = []
 
         for node in cli_def_node.iter_all_nodes():
+            current = node
+            while current is not None:
+                if getattr(current, "visibility", "public") == "hidden":
+                    break
+                current = current.parent
+            if not include_hidden and current is not None:
+                continue
+
             cell_mapping = {}
             for col_key in col_keys:
                 if col_key == cls.COL_KEY:
@@ -164,7 +174,11 @@ class CliDefDumper:
         else:
             col_keys = cls.COL_KEYS_FULL if not as_resolved else cls.COL_KEYS_FULL_FOR_RESOLVED
 
-        row_records = cls.dump_tree(cli_def, col_keys=col_keys)
+        row_records = cls.dump_tree(
+            cli_def,
+            col_keys=col_keys,
+            include_hidden=not as_help,
+        )
         col_keys = ["#"] + list(col_keys)
         row_separator = RowRecord(row_type=RowType.SEPARATOR)
         row_records = [row_separator] + list(row_records) + [row_separator]

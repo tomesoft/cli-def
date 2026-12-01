@@ -211,6 +211,7 @@ class CliDefResolver:
             entrypoint=tmp_cmdDef.entrypoint,
             group=tmp_cmdDef.group,
             aliases=tmp_cmdDef.aliases,
+            visibility=tmp_cmdDef.visibility,
             bound_params=tmp_cmdDef.bind,
             subcommands=resolved_subcommands,
             arguments=[arg for _, arg in new_arg_def_mapping.items()],

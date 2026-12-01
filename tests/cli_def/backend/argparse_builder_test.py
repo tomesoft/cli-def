@@ -136,6 +136,30 @@ def test_command_keeps_automatic_help(standalone, add_help, capsys):
     assert "-h, --help" in capsys.readouterr().out
 
 
+def test_argparse_hidden_command_is_executable_but_not_listed(capsys):
+    cli_def = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "tool",
+            "public": {"help": "Public command"},
+            "plumbing": {
+                "help": "Plumbing command",
+                "visibility": "hidden",
+            },
+        },
+    })
+    resolved = CliDefResolver().resolve(cli_def)
+    parser = ArgparseBuilder().build(resolved)
+
+    parsed = parser.parse_args(["plumbing"])
+    parser.print_help()
+    help_output = capsys.readouterr().out
+
+    assert parsed._command.key == "plumbing"
+    assert "Public command" in help_output
+    assert "Plumbing command" not in help_output
+    assert "plumbing" not in help_output
+
+
 def test_argparse_builder_minimum(minimum_cli_def_path):
     cliDef = prepare_cli_def(minimum_cli_def_path)
     assert cliDef is not None

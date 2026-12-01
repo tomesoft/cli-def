@@ -27,6 +27,7 @@ class CommandDef(
         "aliases",
         "inherit_from",
         "is_template",
+        "visibility",
     })
 
 
@@ -45,6 +46,7 @@ class CommandDef(
             is_template: bool|None = None,
             aliases: Iterable[str]|None = None,
             inherit_from: Iterable[str]|None = None,
+            visibility: str|None = None,
 
             extra_defs: Mapping[str, Any]|None = None,
         ):
@@ -62,6 +64,11 @@ class CommandDef(
         self._inherit_from: list[str]|None = list(inherit_from) if inherit_from is not None else None
         self._subcommands: list[CommandDef]|None = list(subcommands) if subcommands is not None else None 
         self._aliases: list[str]|None = list(aliases) if aliases is not None else None
+        if visibility not in (None, "public", "hidden"):
+            raise ValueError(
+                f"Invalid command visibility {visibility!r}; expected 'public' or 'hidden'"
+            )
+        self._visibility = visibility
 
         # fix is_template:
         self._is_template: bool = (
@@ -81,6 +88,10 @@ class CommandDef(
     @property
     def aliases(self) -> Sequence[str]:
         return self._aliases or []
+
+    @property
+    def visibility(self) -> str:
+        return self._visibility or "public"
     
     @property
     def subcommands(self) -> Sequence[CommandDef]:
@@ -126,6 +137,8 @@ class CommandDef(
         if self.aliases is None:
             if other.aliases is not None:
                 self._aliases = list(other.aliases)
+        if self._visibility is None:
+            self._visibility = other._visibility
 
 
     def override_with(self, other: CommandDef):
@@ -145,6 +158,8 @@ class CommandDef(
 
         if other.aliases:
             self._aliases = list(other.aliases)
+        if other._visibility is not None:
+            self._visibility = other._visibility
 
 
 

@@ -78,6 +78,34 @@ def test_dump_supports_full_help_and_resolved_modes():
         assert CliDefDumper.to_short_cls(cls) in ("cli", "arg")
 
 
+def test_dump_help_omits_hidden_command_subtree():
+    raw = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "Tool",
+            "public": {"help": "Public"},
+            "plumbing": {
+                "visibility": "hidden",
+                "inspect": {},
+            },
+        },
+    })
+    resolved = CliDefResolver().resolve(raw)
+
+    full = CliDefDumper.dump(resolved, as_resolved=True)
+    help_table = CliDefDumper.dump(
+        resolved,
+        as_help=True,
+        as_resolved=True,
+    )
+    full_keys = [row.get_raw_value("key") for row in full.row_records[1:-1]]
+    help_keys = [row.get_raw_value("key") for row in help_table.row_records[1:-1]]
+
+    assert "  plumbing" in full_keys
+    assert "    inspect" in full_keys
+    assert "  plumbing" not in help_keys
+    assert "    inspect" not in help_keys
+
+
 def test_dump_pretty_prints_lines_and_returns_table():
     _, resolved = prepare_cli_defs()
     lines = []

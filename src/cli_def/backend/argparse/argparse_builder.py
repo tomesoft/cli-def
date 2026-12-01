@@ -158,11 +158,21 @@ class ArgparseBuilder(BuilderProtocol):
                 ("sub" * firstCmdDef.parent.deflevel) + "command"
         )
 
-        subparsers = parser.add_subparsers(dest=group) 
+        visible_commands = [
+            cmd.key for cmd in commandDefs if cmd.visibility == "public"
+        ]
+        metavar = (
+            "{" + ",".join(visible_commands) + "}"
+            if visible_commands else "COMMAND"
+        )
+        subparsers = parser.add_subparsers(dest=group, metavar=metavar)
         self._register_subparsers(firstCmdDef.parent, subparsers)
         cmd_parsers = []
         for cmdDef in commandDefs:
+            choice_action_count = len(subparsers._choices_actions)
             cmd_parser = self.build_single_command(cmdDef, subparsers)
+            if cmdDef.visibility == "hidden":
+                del subparsers._choices_actions[choice_action_count:]
             cmd_parsers.append(cmd_parser)
 
         return cmd_parsers
@@ -179,7 +189,11 @@ class ArgparseBuilder(BuilderProtocol):
         if subparsers is not None:
             parser = subparsers.add_parser(
                 cmdDef.key,
-                help = cmdDef.help,
+                help=(
+                    cmdDef.help
+                    if cmdDef.visibility == "public"
+                    else argparse.SUPPRESS
+                ),
                 add_help=cmdDef.definition.extra_defs.get("add_help", True),
                 parents=parent_parsers,
             )

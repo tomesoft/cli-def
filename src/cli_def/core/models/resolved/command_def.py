@@ -20,7 +20,11 @@ class ResolvedCommandDef(
     ResolvedCommandDefProtocol
     ):
 
-    _KNOWN_FIELDS = ResolvedExecutableNode._KNOWN_FIELDS
+    _KNOWN_FIELDS = frozenset(
+        ResolvedExecutableNode._KNOWN_FIELDS | {
+        "aliases",
+        "visibility",
+    })
 
     def __init__(
             self,
@@ -35,6 +39,7 @@ class ResolvedCommandDef(
 
             subcommands: Iterable[ResolvedCommandDef]|None = None,
             aliases: Iterable[str]|None = None,
+            visibility: str = "public",
 
             bound_params: Mapping[str, Any]|None = None,
 
@@ -54,6 +59,11 @@ class ResolvedCommandDef(
 
         self._subcommands: list[ResolvedCommandDef]|None = list(subcommands) if subcommands is not None else None 
         self._aliases: list[str]|None = list(aliases) if aliases is not None else None
+        if visibility not in ("public", "hidden"):
+            raise ValueError(
+                f"Invalid command visibility {visibility!r}; expected 'public' or 'hidden'"
+            )
+        self._visibility = visibility
 
         # fix subcommands' parents
         if self._subcommands:
@@ -65,6 +75,10 @@ class ResolvedCommandDef(
     @property
     def aliases(self) -> Sequence[str]:
         return self._aliases or []
+
+    @property
+    def visibility(self) -> str:
+        return self._visibility
     
     @property
     def subcommands(self) -> Sequence[ResolvedCommandDef]:

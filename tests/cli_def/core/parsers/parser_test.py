@@ -551,6 +551,27 @@ def test_cli_def_parser_minimum(minimum_cli_def_path):
     assert len(nodes) == 1
 
 
+def test_cli_def_parser_command_visibility():
+    result = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "Tool",
+            "show": {},
+            "plumbing": {"visibility": "hidden"},
+        },
+    })
+
+    assert result.commands[0].visibility == "public"
+    assert result.commands[1].visibility == "hidden"
+
+    with pytest.raises(ValueError, match="Invalid command visibility"):
+        CliDefParser().parse_from_mapping({
+            "cli": {
+                "key": "Tool",
+                "bad": {"visibility": "internal"},
+            },
+        })
+
+
 def test_cli_def_parser_simple(simple_cli_def_path):
     parser = CliDefParser()
     result = parser.parse_from_toml(simple_cli_def_path)

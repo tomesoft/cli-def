@@ -23,6 +23,7 @@ class AbstractCommandDef(
     _KNOWN_FIELDS = frozenset(
         AbstractExecutableNode._KNOWN_FIELDS | {
         "aliases",
+        "visibility",
     })
 
     def __init__(
@@ -37,6 +38,7 @@ class AbstractCommandDef(
 
             subcommands: Iterable[Self]|None = None,
             aliases: Iterable[str]|None = None,
+            visibility: str|None = None,
 
             extra_defs: Mapping[str, Any]|None = None,
         ):
@@ -51,11 +53,16 @@ class AbstractCommandDef(
             )
         self._subcommands: list[Self]|None = list(subcommands) if subcommands is not None else None 
         self._aliases: list[str]|None = list(aliases) if aliases is not None else None
+        self._visibility = visibility or "public"
 
 
     @property
     def aliases(self) -> Sequence[str]:
         return self._aliases or []
+
+    @property
+    def visibility(self) -> str:
+        return self._visibility
     
     @property
     def subcommands(self) -> Sequence[Self]:

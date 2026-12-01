@@ -52,7 +52,18 @@ entrypoint = "module:function"
 |entrypoint|str|optional|実行関数
 |inherit_from|list[str]|optional|継承元
 |bind|table|optional|パラメータ固定
+|visibility|str|optional|`public`（既定）または `hidden`
 |add_help|bool|optional|argparse only: enable or disable automatic `-h` / `--help`
+
+`visibility = "hidden"` のコマンドは通常どおり解析・実行できるが、ヘルプの
+コマンド一覧および補完候補には表示されない。ヘルプ用のツリー表示では、
+非表示コマンド配下の定義も除外される。完全なASTダンプには非表示コマンドも含まれる。
+
+```toml
+[cli.cat-file]
+visibility = "hidden"
+entrypoint = "myapp.git:cat_file"
+```
 
 ### 3.2 Forwarding Help to Another CLI
 

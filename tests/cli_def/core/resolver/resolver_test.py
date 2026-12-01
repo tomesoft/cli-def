@@ -727,6 +727,27 @@ def test_cli_def_resolver_include(include_base_cli_def_path):
     assert len(nodes) == 5
 
 
+def test_cli_def_resolver_inherits_command_visibility():
+    raw = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "Tool",
+            "_hidden": {"visibility": "hidden"},
+            "inherited": {"inherit_from": ["_hidden"]},
+            "visible": {
+                "inherit_from": ["_hidden"],
+                "visibility": "public",
+            },
+        },
+    })
+
+    resolved = CliDefResolver().resolve(raw)
+
+    assert [(cmd.key, cmd.visibility) for cmd in resolved.commands] == [
+        ("inherited", "hidden"),
+        ("visible", "public"),
+    ]
+
+
 def test_cli_def_resolver_include_cmd(include_base_cmd_cli_def_path):
     raw_cli_def = prepare_raw_cli_def(include_base_cmd_cli_def_path)
     result = CliDefResolver().resolve(raw_cli_def)

@@ -113,7 +113,12 @@ class ClickBuilder(BuilderProtocol):
         ]
 
         if cmdDef.subcommands:
-            grp = click.Group(name=cmdDef.key, help=cmdDef.help, params=params)
+            grp = click.Group(
+                name=cmdDef.key,
+                help=cmdDef.help,
+                params=params,
+                hidden=cmdDef.visibility == "hidden",
+            )
 
             self._register(cmdDef, grp)
 
@@ -130,6 +135,7 @@ class ClickBuilder(BuilderProtocol):
             name=cmdDef.key,
             help=cmdDef.help,
             params=params,
+            hidden=cmdDef.visibility == "hidden",
             callback=callback,
             context_settings={
                 "ignore_unknown_options": True,

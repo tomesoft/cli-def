@@ -136,6 +136,9 @@ class CommandDefProtocol(ExecutableNodeProtocol[TArgDef], Protocol[TArgDef]):
     def aliases(self) -> Sequence[str]:
         ...
     @property
+    def visibility(self) -> str:
+        ...
+    @property
     def subcommands(self) -> Sequence[Self]:
         ...
 
