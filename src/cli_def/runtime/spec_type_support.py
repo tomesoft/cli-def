@@ -67,20 +67,33 @@ def validate_argument_spec_types(
             continue
         
         param_value = event.params[value_key]
+        is_repeatable_option = (
+            isinstance(arg_def, ResolvedArgumentDef)
+            and bool(arg_def.option) and not arg_def.is_flag
+            and arg_def.get_action() == "append"
+        )
         if (param_value is None and isinstance(arg_def, ResolvedArgumentDef)
                 and not arg_def.has_bound_value
                 and (not arg_def.is_positional or arg_def.mult.lower == 0)):
             continue
         if (isinstance(arg_def, ResolvedArgumentDef) and not arg_def.has_bound_value
-                and arg_def.mult.lower == 0 and isinstance(param_value, (list, tuple))
+                and (arg_def.mult.lower == 0 or is_repeatable_option)
+                and isinstance(param_value, (list, tuple))
                 and not param_value):
             continue
         
         try:
             spec = spec_type_validators.get(spec_type_name)
             if spec is not None:
-                values = (param_value if isinstance(param_value, (list, tuple))
-                          and arg_def.mult.upper != 1 else (param_value,))
+                if is_repeatable_option and isinstance(param_value, (list, tuple)):
+                    values = (
+                        value
+                        for group in param_value
+                        for value in (group if isinstance(group, (list, tuple)) else (group,))
+                    )
+                else:
+                    values = (param_value if isinstance(param_value, (list, tuple))
+                              and arg_def.mult.upper != 1 else (param_value,))
                 for value in values:
                     spec.validate(value)
                     if spec_type.choices is not None and arg_def.choices is not None:

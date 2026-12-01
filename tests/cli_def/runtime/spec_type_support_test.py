@@ -348,6 +348,32 @@ bind = {where = "bad-value"}
 
 
 @pytest.mark.parametrize("backend", ["argparse", "click"])
+@pytest.mark.parametrize("mult", [1, 2])
+def test_toml_spec_validates_each_repeatable_option_value(backend, mult):
+    if backend == "click":
+        pytest.importorskip("click")
+    raw = CliDefParser().parse_from_toml_text(f"""
+[spec_types.word]
+regex_pattern = '[a-z]+'
+[cli]
+key = "Demo"
+[cli.run]
+args = [{{key = "words", option = "--word", mult = {mult}, action = "append", spec_type = "word"}}]
+""")
+    assert raw is not None
+    seen = []
+    runner = CliRunner(raw, fallback_handler=lambda event: seen.append(event.params["words"]),
+                       default_backend=backend)
+    values = ["one"] if mult == 1 else ["one", "two"]
+    invalid = ["bad!"] if mult == 1 else ["three", "bad!"]
+
+    assert runner.run(["run"]).exit_code == 0
+    assert runner.run(["run", "--word", *values, "--word", *values]).exit_code == 0
+    assert runner.run(["run", "--word", *values, "--word", *invalid]).exit_code == 1
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
 @pytest.mark.parametrize("base_type", ["int", "num"])
 def test_programmatic_spec_type_base_type_is_metadata_only(backend, base_type):
     if backend == "click":

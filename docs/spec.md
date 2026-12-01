@@ -133,6 +133,8 @@ Patterns use Python regular expressions and must match the entire string
 (`re.fullmatch`). Invalid patterns or specification fields fail when the TOML
 is loaded. A missing optional value is skipped and each element of a
 multiple-value argument is checked independently. Values are not transformed.
+For `action = "append"`, TOML specifications check every value in every
+occurrence.
 Spec types from included files are merged by name; duplicate names are errors.
 
 An alias can refer to another declared TOML spec type, including one from an
