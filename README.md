@@ -82,6 +82,82 @@ cli-def run example.toml -- echo hello world
   PARAMS: {'message': ['hello', 'world']}
 ```
 
+## Sketching a Command Definition
+
+Use a command-line example to generate a starting TOML snippet:
+
+```bash
+cli-def sketch -- myapp deploy artifact.tar --env prod --force
+```
+
+```toml
+[cli]
+key = "myapp"
+
+[cli.deploy]
+args = [
+  {key="arg1", mult=1, type="str"},
+  {key="env", option="--env", mult=1, type="str"},
+  {key="force", option="--force", is_flag=true, default=false}
+]
+```
+
+The sketcher does not execute the example. It treats the first token as the
+CLI name and, when present, the second non-option token as the command name.
+An option followed by a non-option token takes a value; otherwise it is
+treated as a flag. Repeated value options use `action = "append"`. Review the
+inferred argument names and types before using the snippet.
+
+Brace notation in a value is translated to `choices`:
+
+```bash
+cli-def sketch -- myapp show --level '{high,mid,low}'
+```
+
+```toml
+{key="level", option="--level", mult=1, type="str", choices=["high", "mid", "low"]}
+```
+
+Quote the brace expression in a shell to prevent shell brace expansion. An
+all-integer set produces integer choices.
+
+Square brackets mark an argument as optional:
+
+```text
+sketch> tool show [--level {1,2,3}]
+{key="level", option="--level", mult="?", type="int", choices=[1, 2, 3]}
+```
+
+Uppercase identifiers are placeholders for positional arguments:
+
+```text
+sketch> tool copy FILE...
+{key="file", mult="+", type="str"}
+```
+
+The supported multiplicity suffixes are `FILE?`, `FILE*`, `FILE+`, and
+`FILE...` (`...` is equivalent to `+`). Placeholders also describe option
+values, for example `--output PATH` and `--tag TAG*`.
+
+Use `cli-def sketch --help` for sketch command help. To sketch an example that
+contains `--help`, place it after the `--` separator.
+
+For repeated sketches, start interactive mode with `--interactive` or `-I`:
+
+```text
+$ cli-def sketch -I
+sketch> myapp deploy artifact.tar --env prod --force
+[cli]
+key = "myapp"
+...
+sketch> myapp status --json
+...
+sketch> exit
+```
+
+Each line is parsed, translated to TOML, and validated before it is printed.
+An empty line is ignored; `exit`, `quit`, or EOF ends the session.
+
 ## 🚀 Quick Start (Demo)
 
 ```bash

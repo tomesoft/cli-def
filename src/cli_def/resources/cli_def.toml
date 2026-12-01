@@ -23,6 +23,16 @@ args = [
 entrypoint = "cli_def.script.handlers.init:run_init"
 
 # --------------------------------------------------------------------------------
+# sketch command
+# --------------------------------------------------------------------------------
+[cli.sketch]
+help = "Generate a cli-def TOML snippet from a command-line example"
+args = [
+    {key="interactive", option="--interactive", aliases=["-I"], is_flag=true, default=false},
+]
+entrypoint = "cli_def.script.handlers.sketch:run_sketch"
+
+# --------------------------------------------------------------------------------
 # demo command
 # --------------------------------------------------------------------------------
 [cli.demo]

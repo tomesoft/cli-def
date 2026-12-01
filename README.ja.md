@@ -83,6 +83,84 @@ cli-def run example.toml -- echo hello world
   PARAMS: {'message': ['hello', 'world']}
 ```
 
+## コマンド定義のスケッチ
+
+実際のコマンドライン例から、TOML 定義のたたき台を生成できます。
+
+```bash
+cli-def sketch -- myapp deploy artifact.tar --env prod --force
+```
+
+```toml
+[cli]
+key = "myapp"
+
+[cli.deploy]
+args = [
+  {key="arg1", mult=1, type="str"},
+  {key="env", option="--env", mult=1, type="str"},
+  {key="force", option="--force", is_flag=true, default=false}
+]
+```
+
+スケッチ機能は入力例を実行しません。先頭トークンを CLI 名、続く
+オプションではないトークンをコマンド名として扱います。オプションの次が
+オプションではないトークンなら値、それ以外はフラグと推測します。
+繰り返し指定された値オプションには `action = "append"` を使います。
+生成された引数名と型は利用前に確認してください。
+
+値を波括弧で書くと `choices` に変換されます。
+
+```bash
+cli-def sketch -- myapp show --level '{high,mid,low}'
+```
+
+```toml
+{key="level", option="--level", mult=1, type="str", choices=["high", "mid", "low"]}
+```
+
+シェルによる波括弧展開を避けるため、値を引用符で囲んでください。
+候補がすべて整数の場合は、整数の `choices` を生成します。
+
+角括弧で囲むと任意引数を表現できます。
+
+```text
+sketch> tool show [--level {1,2,3}]
+{key="level", option="--level", mult="?", type="int", choices=[1, 2, 3]}
+```
+
+大文字識別子は位置引数のプレースホルダーとして扱われます。
+
+```text
+sketch> tool copy FILE...
+{key="file", mult="+", type="str"}
+```
+
+多重度は `FILE?`、`FILE*`、`FILE+`、`FILE...` の接尾辞で指定でき、
+`...` は `+` と同じ意味です。`--output PATH` や `--tag TAG*` のように
+オプション値の指定にも利用できます。
+
+`cli-def sketch --help` でスケッチコマンドのヘルプを表示できます。
+サンプルコマンド自体に `--help` を含める場合は `--` 区切りの後ろに
+記述してください。
+
+連続してスケッチする場合は、`--interactive` または `-I` で対話モードを
+開始できます。
+
+```text
+$ cli-def sketch -I
+sketch> myapp deploy artifact.tar --env prod --force
+[cli]
+key = "myapp"
+...
+sketch> myapp status --json
+...
+sketch> exit
+```
+
+各行をパース、TOML への翻訳、検証してから表示します。空行は無視し、
+`exit`、`quit`、または EOF で終了します。
+
 ## 🚀 クイックスタート（デモ）
 
 ```bash
