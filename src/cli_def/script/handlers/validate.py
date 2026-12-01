@@ -56,7 +56,7 @@ def run_validate(event: CliEvent):
             f"cli_def could not load: {cli_def_file}",
         )
 
-    resolver = CliDefResolver()
+    resolver = CliDefResolver(validate_combinations=False)
     resolved = resolver.resolve(cli_def)
     
     validator = CliDefValidator()
@@ -112,9 +112,7 @@ def run_validate(event: CliEvent):
 
     print(f"[{len(table.get_rows_of_type(RowType.DATA))} items]")
 
-    return CliHandlerResult.make_result(
-        event,
-        "run_validate",
-        data=validator.records
-    )
+    if errors:
+        return CliHandlerResult.make_error(event, "run_validate", data=validator.records)
+    return CliHandlerResult.make_result(event, "run_validate", data=validator.records)
 

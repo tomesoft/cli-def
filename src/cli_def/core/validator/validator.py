@@ -5,6 +5,7 @@ from enum import Enum, auto
 from dataclasses import dataclass
 
 from ..models import (
+    ArgumentDef,
     ResolvedCliDef,
     ResolvedCommandDef,
     ResolvedArgumentDef,
@@ -40,6 +41,7 @@ class CliDefValidationCode(Enum):
     E_CMD_CONFLICT_ALIAS = (auto(), CliDefValidationCategory.CMD, CliDefValidationLevel.ERROR)
     E_CMD_INVALID_ENTRYPOINT = (auto(), CliDefValidationCategory.CMD, CliDefValidationLevel.ERROR)
     W_CMD_UNUSED_BIND = (auto(), CliDefValidationCategory.CMD, CliDefValidationLevel.WARNING)
+    E_ARG_COMBINATION_ERROR = (auto(), CliDefValidationCategory.ARG, CliDefValidationLevel.ERROR)
 
     def __init__(self, id, category, level):
         self.id = id
@@ -58,6 +60,13 @@ class CliDefValidationRecord:
 
     def __str__(self) -> str:
         return f"({str(self.code), {self.node.defpath}, {self.message}})"
+
+
+def argument_combination_error(arg: ArgumentDef | ResolvedArgumentDef) -> str | None:
+    if (arg.option and not arg.is_flag and arg.get_action() == "append"
+            and arg.mult.lower == 1 and arg.mult.is_unbounded):
+        return "action='append' cannot be combined with mult='1..*'"
+    return None
 
 
 class CliDefValidator:
@@ -165,6 +174,15 @@ class CliDefValidator:
 
 
     def validate_arg(self, arg: ResolvedArgumentDef):
+        combination_error = argument_combination_error(arg)
+        if combination_error is not None:
+            self._register(
+                CliDefValidationRecord(
+                    CliDefValidationCode.E_ARG_COMBINATION_ERROR,
+                    arg,
+                    combination_error,
+                )
+            )
 
         # 1) bound_params
         if arg.has_bound_value:

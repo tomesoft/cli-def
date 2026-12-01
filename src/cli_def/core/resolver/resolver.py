@@ -25,13 +25,15 @@ from ..models.common.spec_type_def import SpecTypeDef
 from ..models.spec_type import resolve_spec_type_definitions
 
 from ..parser import CliDefParser
+from ..validator.validator import argument_combination_error
 
 class CliDefResolver:
 
-    def __init__(self):
+    def __init__(self, *, validate_combinations: bool = True):
         self.defpath_mapping: dict[str, CliDefNode]|None = None
         self._resolving_commands: set[int] = set()
         self._spec_types: Mapping[str, SpecTypeDef] = {}
+        self._validate_combinations = validate_combinations
 
     def resolve_include(self, cli_def: CliDef) -> CliDef:
 
@@ -238,6 +240,9 @@ class CliDefResolver:
 
 
     def resolve_argumentDef(self, argDef: ArgumentDef) -> ResolvedArgumentDef:
+        combination_error = argument_combination_error(argDef)
+        if self._validate_combinations and combination_error is not None:
+            raise ValueError(f"{argDef.defpath}: {combination_error}")
         #known, remaining = ResolvedArgumentDef.split_mapping(vars(argDef))
         spec_type = argDef.spec_type
         if spec_type is not None:

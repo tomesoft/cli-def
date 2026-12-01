@@ -11,6 +11,7 @@ from cli_def.script.handlers.scan import pretty_report as scan_pretty_report, ru
 from cli_def.script.handlers.validate import run_validate
 from cli_def.script.handlers.init import run_init
 from cli_def.script.handlers.test import generate_test, run_test
+from cli_def.script.main import main
 
 
 def data_path() -> Path:
@@ -149,6 +150,28 @@ def test_validate_missing_and_valid_cli(tmp_path):
     )
     valid = run_validate(valid_event)
     assert valid.message == "No error found"
+
+
+def test_validate_command_reports_invalid_append_combination(tmp_path, capsys):
+    path = tmp_path / "invalid.toml"
+    path.write_text("""
+[cli]
+key = "tool"
+[cli.run]
+args = [{key = "exclude", option = "--exclude", mult = "+", action = "append"}]
+""")
+
+    assert main(["validate", str(path)]) == 1
+    output = capsys.readouterr()
+    assert "E_ARG_COMBINATION_ERROR" in output.out
+    assert "/tool/run/exclude" in output.out
+    assert "action='append' cannot be combined with mult='1..*'" in output.out
+    assert "Traceback" not in output.err
+
+
+def test_validate_command_fails_for_existing_validation_errors(capsys):
+    assert main(["validate", str(data_path() / "cli_def_validation.toml")]) == 1
+    assert "E_ARG_MULT_ERROR" in capsys.readouterr().out
 
 
 def test_init_existing_and_new_project(tmp_path):
