@@ -7,6 +7,7 @@ from cli_def.runtime import CliEvent
 from cli_def.runtime.handler_support import cli_def_handler
 from cli_def.script.handlers.dump import dump_cli_def, run_dump
 from cli_def.script.handlers.sketch import render_sketch
+from cli_def import __version__
 from cli_def.script.main import main
 from cli_def.script.common import load_builtin_cli_def, print_handler
 
@@ -72,6 +73,12 @@ def test_main_help_and_no_args():
     with pytest.raises(SystemExit) as exc:
         main(["--help"])
     assert exc.value.code == 0
+
+
+@pytest.mark.parametrize("option", ["--version", "-V"])
+def test_main_prints_version(option, capsys):
+    assert main([option]) == 0
+    assert capsys.readouterr().out == f"cli-def {__version__}\n"
 
 
 def test_render_sketch_from_command_line():

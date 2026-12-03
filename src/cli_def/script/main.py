@@ -4,6 +4,7 @@ from typing import Sequence
 import logging
 import sys
 
+from .. import __version__
 from ..runtime import CliRunner
 
 from .common import (
@@ -19,6 +20,10 @@ from .common import (
 def main(argv: Sequence[str]|None=None):
     if argv is None:
         argv = sys.argv[1:]
+
+    if argv and argv[0] in ("--version", "-V"):
+        print(f"cli-def {__version__}")
+        return 0
 
     cli_def = load_builtin_cli_def()
     assert cli_def is not None

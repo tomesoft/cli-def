@@ -10,12 +10,12 @@ https://cli-def.tomesoft.net
 ソースコード:
 https://github.com/tomesoft/cli-def
 
-## 0.3.0 の新機能
+## 0.4.0 の新機能
 
-- TOML 定義または Python 登録による再利用可能な引数の仕様型
-- 正規表現・選択肢・整数値域・パスの存在確認・別名
-- 未知の仕様型に対する strict / permissive のディスパッチ前検証
-- カスタムディスパッチ前フックと組み込み仕様型
+- 段階的なコマンドヘルプとANSIカラー付きREPLプロンプト
+- コマンド・オプション・別名・サブコマンド・パスのTab補完
+- ファイル拡張子フィルタと `spec_type` 向けアプリケーション定義の補完provider
+- `cli-def --version` / `cli-def -V`
 
 ## 0.2.0 の新機能
 
@@ -402,6 +402,7 @@ provider は候補の文字列、または `(値, 説明)` の組を返します
 ## 🔁 別の CLI を実行（CLI チェーン）
 
 ```bash
+cli-def --version
 cli-def run example.toml -- command arg1 arg2
 ```
 

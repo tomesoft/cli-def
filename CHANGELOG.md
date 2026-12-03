@@ -5,6 +5,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-03
+
+### Added
+
+- Added layered REPL help with command summaries and command-specific options
+- Added ANSI-colored prompts and `prompt_toolkit`-based Tab completion
+- Added command, option, subcommand, alias, choice, and path completion
+- Added `spec_type` suffix filters for existing file paths
+- Added application-defined specification type completion providers
+- Added `cli-def --version` and `cli-def -V`
+
+### Changed
+
+- Repeated options are omitted from completion after use, except repeatable
+  `action = "append"` options
+- REPL path completion honors `kind` and `suffixes` metadata
+
+---
+
 ## [0.3.1] - 2026-12-01
 
 ### Changed
