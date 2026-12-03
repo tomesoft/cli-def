@@ -31,7 +31,7 @@ kind = "directory"
 # init command
 # --------------------------------------------------------------------------------
 [cli.init]
-help = "Init"
+help = "Init new project"
 args = [
     {key="new_project", mult=1, type="str"}
 ]
