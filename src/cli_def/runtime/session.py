@@ -1,18 +1,56 @@
 # cli_def/runtime/session.py
 from __future__ import annotations
-from typing import Optional, Callable, Any, Protocol
+from typing import (
+    Optional,
+    Callable,
+    Any,
+    Protocol,
+    TYPE_CHECKING,
+    Iterable,
+    Mapping,
+)
 from dataclasses import dataclass
 
 import logging
+import os
 import pprint
+import sys
 try:
     import readline
 except ImportError:
     pass
 
+try:
+    from prompt_toolkit import PromptSession as _PromptSession
+    from prompt_toolkit.completion import (
+        Completion as _Completion,
+        PathCompleter as _PathCompleter,
+    )
+    from prompt_toolkit.formatted_text import ANSI as _ANSI
+    from prompt_toolkit.shortcuts import CompleteStyle as _CompleteStyle
+    PROMPT_TOOLKIT_AVAILABLE = True
+except ImportError:
+    PROMPT_TOOLKIT_AVAILABLE = False
+    _PromptSession = None
+    _Completion = None
+    _PathCompleter = None
+    _ANSI = None
+    _CompleteStyle = None
+
+if TYPE_CHECKING:
+    from prompt_toolkit.completion import Completer as CliReplCompleterBase
+else:
+    try:
+        from prompt_toolkit.completion import Completer as CliReplCompleterBase
+    except ImportError:
+        class CliReplCompleterBase:
+            pass
+
 from ..core.models.raw import CliDef
 from ..core.parser import CliDefParser
 from ..core.models.spec_type import SpecTypeValidationMode
+from ..ops.utils.pretty_renderer import PrettyRenderer
+from ..ops.utils.renderer import Style
 from .runner import CliRunner
 from .context import CliRuntimeContext
 from .result import ResultStore, ResultView, CliHandlerResult
@@ -47,6 +85,141 @@ class ReplModeRecord:
     prompt: str|None
 
 
+@dataclass(frozen=True)
+class SpecTypeCompletionContext:
+    spec_type: Any
+    argument: Any
+    executable: Any
+    prefix: str
+    completed_tokens: list[str]
+
+
+SpecTypeCompletion = str | tuple[str, str]
+SpecTypeCompleter = Callable[
+    [SpecTypeCompletionContext],
+    Iterable[SpecTypeCompletion],
+]
+
+
+class CliReplCompleter(CliReplCompleterBase):
+    BUILTIN_COMMANDS = (
+        ("help", "Show command help"),
+        ("reload", "Reload the current CLI definition"),
+        ("load", "Load a CLI definition file"),
+        ("exit", "Exit the REPL"),
+        ("quit", "Exit the REPL"),
+        (">", "Enter expression evaluation mode"),
+    )
+
+    def __init__(self, session: CliSession):
+        self.session = session
+
+    def get_completions(self, document: Any, complete_event: Any):
+        if self.session._mode_stack:
+            return
+        if _Completion is None:
+            return
+
+        text = document.text_before_cursor
+        tokens = text.split()
+        if text and not text[-1].isspace():
+            word_before_cursor = tokens[-1]
+            completed_tokens = tokens[:-1]
+        else:
+            word_before_cursor = ""
+            completed_tokens = tokens
+
+        executable, remaining_tokens = self.session._resolve_completion_command(
+            completed_tokens
+        )
+        value_argument, value_prefix = self.session._value_argument(
+            executable,
+            remaining_tokens,
+            word_before_cursor,
+        )
+        if value_argument is not None and value_argument.spec_type is not None:
+            provider = self.session.spec_type_completers.get(
+                value_argument.spec_type.key
+            )
+            if provider is not None:
+                context = SpecTypeCompletionContext(
+                    spec_type=value_argument.spec_type,
+                    argument=value_argument,
+                    executable=executable,
+                    prefix=value_prefix,
+                    completed_tokens=remaining_tokens,
+                )
+                for candidate in provider(context):
+                    if isinstance(candidate, str):
+                        candidate_text = candidate
+                        description = value_argument.help or "value"
+                    elif (
+                        isinstance(candidate, tuple)
+                        and len(candidate) == 2
+                        and isinstance(candidate[0], str)
+                        and isinstance(candidate[1], str)
+                    ):
+                        candidate_text, description = candidate
+                    else:
+                        raise TypeError(
+                            "spec type completer must yield str or tuple[str, str]"
+                        )
+                    if candidate_text.startswith(value_prefix):
+                        yield _Completion(
+                            candidate_text[len(value_prefix):],
+                            start_position=0,
+                            display=candidate_text,
+                            display_meta=description,
+                        )
+                return
+
+        value_argument, path_prefix = self.session._path_value_argument(
+            executable,
+            remaining_tokens,
+            word_before_cursor,
+        )
+        if value_argument is not None and _PathCompleter is not None:
+            spec_type = value_argument.spec_type
+            assert spec_type is not None
+            kind = spec_type.kind
+            suffixes = tuple(spec_type.suffixes or ())
+            path_completer = _PathCompleter(
+                only_directories=kind == "directory",
+                file_filter=(
+                    (
+                        lambda path: (
+                            os.path.isdir(path)
+                            or (
+                                os.path.isfile(path)
+                                and (not suffixes or path.endswith(suffixes))
+                            )
+                        )
+                    )
+                    if kind == "file"
+                    else None
+                ),
+                expanduser=True,
+            )
+            path_document_type = type(document)
+            path_document = path_document_type(path_prefix)
+            for completion in path_completer.get_completions(
+                path_document,
+                complete_event,
+            ):
+                yield completion
+            return
+
+        for text_value, meta in self.session._completion_candidates(
+            completed_tokens
+        ):
+            if text_value.startswith(word_before_cursor):
+                yield _Completion(
+                    text_value,
+                    start_position=-len(word_before_cursor),
+                    display_meta=meta,
+                )
+
+
 # --------------------------------------------------------------------------------
 # CliSession class
 # --------------------------------------------------------------------------------
@@ -76,6 +249,7 @@ class CliSession(CliSessionProtocol):
             ctx: CliRuntimeContext|None = None,
             pre_dispatch_hook: Callable[[CliEvent], None]|None = None,
             spec_type_mode: SpecTypeValidationMode = "permissive",
+            spec_type_completers: Mapping[str, SpecTypeCompleter]|None = None,
             ):
         self.cli_def: CliDef = cli_def
         self.fallback_handler: Callable[[CliEvent], CliHandlerResult|None]|None = fallback_handler
@@ -84,10 +258,15 @@ class CliSession(CliSessionProtocol):
         self.runtime_ctx = ctx
         self.pre_dispatch_hook = pre_dispatch_hook
         self.spec_type_mode: SpecTypeValidationMode = spec_type_mode
+        self._spec_type_completers: dict[str, SpecTypeCompleter] = dict(
+            spec_type_completers or {}
+        )
 
         self._result_store = ResultStore()
 
         self._mode_stack: list[ReplModeRecord] = []
+        self._prompt_renderer = PrettyRenderer()
+        self._prompt_session = None
 
         self._build_runtime()
 
@@ -139,6 +318,21 @@ class CliSession(CliSessionProtocol):
     def result_store(self) -> ResultStore:
         return self._result_store
 
+    @property
+    def spec_type_completers(self) -> Mapping[str, SpecTypeCompleter]:
+        return self._spec_type_completers
+
+    def register_spec_type_completer(
+            self,
+            spec_type: str,
+            completer: SpecTypeCompleter,
+            ) -> None:
+        if not isinstance(spec_type, str) or not spec_type:
+            raise ValueError("spec_type must be a non-empty string")
+        if not callable(completer):
+            raise TypeError("completer must be callable")
+        self._spec_type_completers[spec_type] = completer
+
     # --- execution -------------------------------------------------
 
     def execute_line(self, line: str) -> Any:
@@ -173,11 +367,234 @@ class CliSession(CliSessionProtocol):
 
 
     def _make_prompt(self):
-        return "".join(
-            [self._initial_prompt.strip()] +
-            [(mode.prompt or mode.name).strip()
-              for mode in self._mode_stack]
-            ) + " "
+        segments = [
+            self._prompt_renderer.render_text(
+                self._initial_prompt.strip(),
+                Style(bold=True, fg_color="cyan"),
+            )
+        ]
+        segments.extend(
+            self._prompt_renderer.render_text(
+                (mode.prompt or mode.name).strip(),
+                Style(bold=True, fg_color="yellow"),
+            )
+            for mode in self._mode_stack
+        )
+        return "".join(str(segment) for segment in segments) + " "
+
+
+    def _read_line(self, prompt: str) -> str:
+        if (
+            not PROMPT_TOOLKIT_AVAILABLE
+            or not sys.stdin.isatty()
+            or _PromptSession is None
+            or _ANSI is None
+            or _CompleteStyle is None
+        ):
+            return input(prompt)
+        if self._prompt_session is None:
+            self._prompt_session = _PromptSession(
+                complete_style=_CompleteStyle.MULTI_COLUMN,
+                reserve_space_for_menu=4,
+            )
+        return self._prompt_session.prompt(
+            _ANSI(prompt),
+            completer=CliReplCompleter(self),
+        )
+
+
+    def _completion_candidates(
+            self,
+            completed_tokens: list[str],
+        ) -> list[tuple[str, str]]:
+        if completed_tokens and completed_tokens[0] == "help":
+            completed_tokens = completed_tokens[1:]
+            include_builtins = False
+        else:
+            include_builtins = len(completed_tokens) == 0
+
+        executable, remaining_tokens = self._resolve_completion_command(
+            completed_tokens
+        )
+        used_option_names = self._used_option_names(remaining_tokens)
+
+        candidates: list[tuple[str, str]] = []
+        if include_builtins:
+            candidates.extend(CliReplCompleter.BUILTIN_COMMANDS)
+
+        for command in self._child_commands(executable):
+            if command.visibility != "public":
+                continue
+            candidates.append((command.key, command.help or "command"))
+            candidates.extend(
+                (alias, command.help or "command")
+                for alias in command.aliases
+            )
+
+        for argument in executable.arguments:
+            if argument.has_bound_value:
+                continue
+            names = [argument.option] if argument.option else []
+            names.extend(argument.aliases)
+            if (
+                argument.get_action() != "append"
+                and any(name in used_option_names for name in names)
+            ):
+                continue
+            candidates.extend(
+                (name, argument.help or "option")
+                for name in names
+                if name
+            )
+
+        return list(dict.fromkeys(candidates))
+
+
+    @staticmethod
+    def _used_option_names(tokens: list[str]) -> set[str]:
+        return {
+            token.split("=", 1)[0]
+            for token in tokens
+            if token.startswith("-")
+        }
+
+
+    def _resolve_completion_command(
+            self,
+            completed_tokens: list[str],
+        ) -> tuple[Any, list[str]]:
+        executable = self.runner.cli_def_resolved
+        index = 0
+        while index < len(completed_tokens):
+            commands = [
+                command
+                for command in self._child_commands(executable)
+                if command.visibility == "public"
+            ]
+            key = completed_tokens[index]
+            match = next(
+                (
+                    command
+                    for command in commands
+                    if command.key == key or key in command.aliases
+                ),
+                None,
+            )
+            if match is None:
+                break
+            executable = match
+            index += 1
+        return executable, completed_tokens[index:]
+
+
+    @staticmethod
+    def _value_argument(
+            executable: Any,
+            remaining_tokens: list[str],
+            word_before_cursor: str,
+        ) -> tuple[Any | None, str]:
+        value_arguments = list(executable.arguments)
+        if "=" in word_before_cursor:
+            option, prefix = word_before_cursor.split("=", 1)
+            argument = next(
+                (
+                    candidate
+                    for candidate in value_arguments
+                    if option == candidate.option or option in candidate.aliases
+                ),
+                None,
+            )
+            return argument, prefix
+
+        if remaining_tokens:
+            option = remaining_tokens[-1]
+            argument = next(
+                (
+                    candidate
+                    for candidate in value_arguments
+                    if (
+                        option == candidate.option
+                        or option in candidate.aliases
+                    )
+                    and not candidate.is_flag
+                ),
+                None,
+            )
+            if argument is not None:
+                return argument, word_before_cursor
+
+        positional_arguments = [
+            argument
+            for argument in value_arguments
+            if argument.option is None
+        ]
+        if (
+            (word_before_cursor or remaining_tokens)
+            and not word_before_cursor.startswith("-")
+            and positional_arguments
+            and CliSession._can_complete_positionally(
+                executable,
+                remaining_tokens,
+            )
+        ):
+            return positional_arguments[0], word_before_cursor
+        return None, ""
+
+
+    @staticmethod
+    def _path_value_argument(
+            executable: Any,
+            remaining_tokens: list[str],
+            word_before_cursor: str,
+        ) -> tuple[Any | None, str]:
+        argument, prefix = CliSession._value_argument(
+            executable,
+            remaining_tokens,
+            word_before_cursor,
+        )
+        if (
+            argument is not None
+            and argument.spec_type is not None
+            and argument.spec_type.base_type == "posix_path"
+            and argument.spec_type.exists is True
+        ):
+            return argument, prefix
+        return None, ""
+
+
+    @staticmethod
+    def _can_complete_positionally(
+            executable: Any,
+            remaining_tokens: list[str],
+        ) -> bool:
+        option_mapping = {
+            name: argument
+            for argument in executable.arguments
+            for name in ([argument.option] + list(argument.aliases))
+            if argument.option is not None and name is not None
+        }
+        positional_value_count = 0
+        index = 0
+        while index < len(remaining_tokens):
+            token = remaining_tokens[index]
+            option_name = token.split("=", 1)[0]
+            argument = option_mapping.get(option_name)
+            if argument is not None:
+                if not argument.is_flag and "=" not in token:
+                    index += 1
+            elif not token.startswith("-"):
+                positional_value_count += 1
+            index += 1
+        return positional_value_count == 0
+
+
+    @staticmethod
+    def _child_commands(executable: Any):
+        return getattr(
+            executable,
+            "commands",
+            getattr(executable, "subcommands", ()),
+        )
 
 
     def repl(self, prompt: str|None = None):
@@ -185,13 +602,16 @@ class CliSession(CliSessionProtocol):
         while True:
             prompt = self._make_prompt()
             try:
-                line = input(prompt).strip()
+                line = self._read_line(prompt).strip()
             except EOFError:
                 print()
                 if not self.pop_repl_mode():
                     break
             except KeyboardInterrupt:
-                print("<Ctrl-C>")
+                print(self._prompt_renderer.render_text(
+                    "<Ctrl-C>",
+                    Style(fg_color="yellow"),
+                ))
                 if not self.pop_repl_mode():
                     break
 
@@ -215,11 +635,20 @@ class CliSession(CliSessionProtocol):
                 after_result_len = self.result_store.len()
                 if after_result_len != before_result_len:
                     print()
-                    print(f"-> out[{after_result_len-1}]")
+                    print(self._prompt_renderer.render_text(
+                        f"-> out[{after_result_len-1}]",
+                        Style(fg_color="green"),
+                    ))
             except Exception as e:
-                print(f"[error] {e}")
+                print(self._prompt_renderer.render_text(
+                    f"[error] {e}",
+                    Style(fg_color="red"),
+                ))
             except SystemExit: # parse error
-                print("Parse Error")
+                print(self._prompt_renderer.render_text(
+                    "Parse Error",
+                    Style(fg_color="red"),
+                ))
                 continue
 
 
@@ -229,20 +658,26 @@ class CliSession(CliSessionProtocol):
         if line in ("exit", "quit"):
             raise EOFError()
 
-        if line == "help":
-            # self.parser.print_help()
-            self.runner.show_help()
+        if line == "help" or line.startswith("help "):
+            command_path = line.split()[1:]
+            self.runner.show_repl_help(command_path)
             return True
 
         if line == "reload":
             if self.reload_from_file():
-                print("[reloaded]")
+                print(self._prompt_renderer.render_text(
+                    "[reloaded]",
+                    Style(fg_color="green"),
+                ))
             return True
 
         if line.startswith("load "):
             path = line.split(" ", 1)[1]
             if self.reload_from_file(path):
-                print(f"[loaded] {path}")
+                print(self._prompt_renderer.render_text(
+                    f"[loaded] {path}",
+                    Style(fg_color="green"),
+                ))
             return True
 
         if line == ">":
@@ -260,7 +695,10 @@ class CliSession(CliSessionProtocol):
                 evaluated = self._repl_eval_expression(possible_expr)
                 pprint.pprint(evaluated)
             except Exception as e:
-                print(f"Error: {type(e).__name__}: {e}")
+                print(self._prompt_renderer.render_text(
+                    f"Error: {type(e).__name__}: {e}",
+                    Style(fg_color="red"),
+                ))
             return True
 
         return False
@@ -279,7 +717,10 @@ class CliSession(CliSessionProtocol):
             evaluated = self._repl_eval_expression(possible_expr)
             pprint.pprint(evaluated)
         except Exception as e:
-            print(f"Error: {type(e).__name__}: {e}")
+            print(self._prompt_renderer.render_text(
+                f"Error: {type(e).__name__}: {e}",
+                Style(fg_color="red"),
+            ))
         return True
 
 

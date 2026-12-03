@@ -830,6 +830,33 @@ key = "Demo"
 
 
 @pytest.mark.parametrize("backend", ["argparse", "click"])
+def test_existing_file_path_restricts_suffixes(backend, tmp_path, monkeypatch):
+    if backend == "click":
+        pytest.importorskip("click")
+    (tmp_path / "config.toml").write_text("key = 'value'", encoding="utf-8")
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "config.TOML").write_text("key = 'value'", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.toml_file]
+base_type = "posix_path"
+exists = true
+kind = "file"
+suffixes = [".toml", ".tml"]
+[cli]
+key = "Demo"
+args = [{key = "path", option = "--path", spec_type = "toml_file"}]
+""")
+    assert raw is not None
+    runner = CliRunner(raw, fallback_handler=lambda event: None,
+                       default_backend=backend)
+
+    assert runner.run(["--path", "config.toml"]).exit_code == 0
+    assert runner.run(["--path", "config.json"]).exit_code == 1
+    assert runner.run(["--path", "config.TOML"]).exit_code == 1
+
+
+@pytest.mark.parametrize("backend", ["argparse", "click"])
 def test_choice_spec_multiple_values_and_optional_omission(backend):
     if backend == "click":
         pytest.importorskip("click")

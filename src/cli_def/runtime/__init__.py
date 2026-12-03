@@ -4,7 +4,12 @@
 from .runner import CliRunner
 from .dispatcher import CliDispatcher, PreDispatchError
 from .event import CliEvent
-from .session import CliSession
+from .session import (
+    CliSession,
+    SpecTypeCompletionContext,
+    SpecTypeCompletion,
+    SpecTypeCompleter,
+)
 from .context import CliRuntimeContext
 from .handler_support import cli_def_handler # decorator support
 from .result import CliHandlerResult, CliResult, CliHandlerResultKind
@@ -21,6 +26,9 @@ __all__ = [
     "PreDispatchError",
     "CliEvent",
     "CliSession",
+    "SpecTypeCompletionContext",
+    "SpecTypeCompletion",
+    "SpecTypeCompleter",
     "CliRuntimeContext",
     "cli_def_handler",
     "CliHandlerResult",

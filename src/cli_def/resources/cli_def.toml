@@ -13,6 +13,21 @@ args = [
 
 
 # --------------------------------------------------------------------------------
+# spec_types
+# --------------------------------------------------------------------------------
+[spec_types.existing_toml_file_path]
+base_type = "posix_path"
+exists = true
+kind = "file"
+suffixes = [".toml"]
+
+[spec_types.existing_dir_path]
+base_type = "posix_path"
+exists = true
+kind = "directory"
+
+
+# --------------------------------------------------------------------------------
 # init command
 # --------------------------------------------------------------------------------
 [cli.init]
@@ -48,7 +63,7 @@ entrypoint = "cli_def.demo.handlers:run_demo"
 [cli.dump]
 help = "Dump cli-def AST"
 args = [
-    {key="cli_def_file", mult=1, type="str"},
+    {key="cli_def_file", mult=1, type="str", spec_type="existing_toml_file_path"},
     {key="as_help", option="--as-help", is_flag=true},
     {key="show_resolved", option="--resolve", is_flag=true},
     #{key="check_entrypoints", option="--check", is_flag=true, default=false},
@@ -127,6 +142,7 @@ key = "check_toml_path"
 option = "--check"
 mult = 1
 type = "str"
+spec_type = "existing_toml_file_path"
 help = "Check whether each handler is bound to the entrypoint or not in TOML"
 
 # --------------------------------------------------------------------------------
@@ -140,6 +156,7 @@ entrypoint = "cli_def.script.handlers.search:run_search"
 key = "directory_to_search"
 mult = 1
 type = "str"
+spec_type = "existing_dir_path"
 
 [[cli.search.args]]
 key = "recursive"
@@ -166,7 +183,7 @@ help = "Test cli-def"
 [cli.test.run]
 help = "Run cli-def test"
 args = [
-    {key="cli_test_file", mult=1, type="str"},
+    {key="cli_test_file", mult=1, type="str", spec_type="existing_toml_file_path"},
     # {key="as_help", option="--as-help", is_flag=true},
     # {key="show_resolved", option="--resolve", is_flag=true},
     #{key="check_entrypoints", option="--check", is_flag=true, default=false},
@@ -176,7 +193,7 @@ entrypoint = "cli_def.script.handlers.test:run_test"
 [cli.test.generate]
 help = "Generate cli-def test"
 args = [
-    {key="cli_def_file", mult=1, type="str"},
+    {key="cli_def_file", mult=1, type="str", spec_type="existing_toml_file_path"},
     {key="with_output", option="--with-output", is_flag=true},
 ]
 entrypoint = "cli_def.script.handlers.test:generate_test"

@@ -14,6 +14,9 @@ from ..core.models import (
 )
 from ..backend.argparse import ArgparseBuilder
 from ..ops import CliDefDumper
+from ..ops.utils.pretty_renderer import PrettyRenderer
+from ..ops.utils.renderer import Column, Style
+from ..ops.utils.renderer_ops import TableBuilder
 from ..core.resolver import CliDefResolver
 from ..core.models.spec_type import SpecTypeValidationMode
 
@@ -165,6 +168,68 @@ class CliRunner:
 
     def show_help(self, use_backend: bool = False):
         return self._show_help()
+
+
+    def show_repl_help(self, command_path: Sequence[str] = ()) -> bool:
+        if not command_path:
+            commands = [
+                command
+                for command in self.cli_def_resolved.commands
+                if command.visibility == "public"
+            ]
+            renderer = PrettyRenderer()
+            print(renderer.render_text("Commands:", Style(bold=True, fg_color="cyan")))
+            if commands:
+                table = TableBuilder.from_columns_and_values(
+                    [
+                        Column(
+                            "command",
+                            default_style=Style(bold=True, fg_color="magenta"),
+                        ),
+                        Column(
+                            "help",
+                            default_style=Style(min_width=10),
+                        ),
+                    ],
+                    [
+                        (command.key, command.help or "")
+                        for command in commands
+                    ],
+                    header_compositions=[],
+                )
+                for line in renderer.render_table(table):
+                    print(f"  {line}")
+            return True
+
+        command = self._find_public_command(command_path)
+        if command is None:
+            print(f"Unknown command: {' '.join(command_path)}")
+            return False
+
+        self.builder.build(self.cli_def_resolved)
+        parser = self.builder.defpath_mapping.get(command.defpath)
+        assert isinstance(parser, argparse.ArgumentParser)
+        parser.print_help()
+        return True
+
+
+    def _find_public_command(self, command_path: Sequence[str]):
+        commands = self.cli_def_resolved.commands
+        matched = None
+        for key in command_path:
+            matched = next(
+                (
+                    command
+                    for command in commands
+                    if command.visibility == "public"
+                    and (command.key == key or key in command.aliases)
+                ),
+                None,
+            )
+            if matched is None:
+                return None
+            commands = matched.subcommands
+        return matched
 
 
     def _show_help(self):

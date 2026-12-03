@@ -324,20 +324,80 @@ max = 65535
 base_type = "posix_path"
 exists = true
 kind = "file"  # 省略するとファイルまたはディレクトリ
+suffixes = [".toml"]  # 省略可能。kind = "file" が必要
 ```
 
 `kind = "directory"` ではディレクトリを要求します。標準の事前フックが存在を
 確認し、シンボリックリンクはたどります。相対パスの基準はプロセスの作業
 ディレクトリです。ファイルを開くことや、その後の存在は保証しません。
-フックを無効にすると存在確認も無効になります。
+`suffixes` は大文字小文字を区別してファイルの末尾を制限し、REPLのパス補完にも
+反映されます。フックを無効にするとこれらの確認も無効になります。
 
 ## 🖥 対話モード（REPL）
 
+Tab補完と色付きプロンプトを含む対話機能を使う場合は、`repl` extraを
+インストールします。
+
 ```bash
+pip install "cli-def[repl]"
 cli-def repl --file your_cli.toml
 yourcli> help
 yourcli> command arg1 --option value
 ```
+
+### アプリケーションへの組み込み
+
+TOMLからCLI定義を読み込み、`CliSession.repl()` を呼び出すと、アプリケーション内で
+REPLを起動できます。`fallback_handler` はコマンド固有のハンドラが見つからない場合に
+呼ばれる処理です。
+
+```python
+from cli_def.ops import load_cli_def_path
+from cli_def.runtime import CliHandlerResult, CliSession
+
+
+def dispatch(event):
+    value = event.params.get("value")
+    print(value)
+    return CliHandlerResult.make_result(event, "value", data=value)
+
+
+cli_def = load_cli_def_path("your_cli.toml")
+if cli_def is None:
+    raise SystemExit("your_cli.toml を読み込めません")
+
+session = CliSession(
+    cli_def,
+    fallback_handler=dispatch,
+    cli_def_file="your_cli.toml",
+)
+session.repl(prompt="yourcli> ")
+```
+
+`cli_def_file` を指定すると、REPLの `reload` コマンドから同じファイルを再読み込み
+できます。結果は `session.result_store` に保存され、`>` で入る安全なevalモードから
+参照できます。
+
+補完できる仕様型をアプリケーション側で持つ場合は、セッション作成時または作成後に
+補完providerを登録できます。
+
+```python
+session.register_spec_type_completer(
+    "search_kind",
+    lambda context: [
+        ("source", "アプリケーションソース"),
+        ("tests", "テストファイル"),
+    ],
+)
+```
+
+セッション生成時にまとめて渡す場合は、`spec_type_completers={"search_kind":
+complete_search_kind}` を指定できます。
+
+provider は候補の文字列、または `(値, 説明)` の組を返します。`context` から
+`spec_type`、`argument`、`executable`、`prefix`、`completed_tokens` を参照できます。
+`extends` を使ったaliasも、解決後の仕様型名で登録できます。`posix_path` 型では
+組み込みのファイル・ディレクトリ補完が使用されます。
 
 ## 🔁 別の CLI を実行（CLI チェーン）
 

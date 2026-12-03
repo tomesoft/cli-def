@@ -221,6 +221,7 @@ Existing paths can be checked with `base_type = "posix_path"`:
 base_type = "posix_path"
 exists = true
 kind = "file"
+suffixes = [".toml"]
 
 [cli]
 key = "MyApp"
@@ -230,6 +231,9 @@ args = [{key = "input", option = "--input", spec_type = "existing_file_path"}]
 `kind` may be `"file"` or `"directory"`; when omitted, either a regular file
 or a directory is accepted. Symbolic links are followed, and relative paths
 are resolved against the process working directory, not the TOML location.
+For `kind = "file"`, `suffixes` may list case-sensitive trailing suffixes such
+as `[".toml", ".tml"]`. The suffixes are enforced by validation and by REPL
+file completion; directories remain available in completion for navigation.
 The standard pre-dispatch hook checks the path, retaining the original value;
 disabling it disables this check. Omitted optional values are skipped and
 multiple values are checked individually. `exists = false`, flags, special

@@ -111,7 +111,8 @@ class CliDefParser:
                 raise ValueError("spec type names must be non-empty strings")
             if not isinstance(definition, Mapping) or set(definition) - {"base_type"} not in (
                     {"regex_pattern"}, {"choices"}, {"min"}, {"max"}, {"min", "max"},
-                    {"exists"}, {"exists", "kind"}, {"extends"}):
+                    {"exists"}, {"exists", "kind"}, {"exists", "kind", "suffixes"},
+                    {"extends"}):
                 raise ValueError(
                     f"spec type {name!r} must contain exactly one of "
                     "regex_pattern, choices, min/max, exists or extends"
@@ -120,6 +121,8 @@ class CliDefParser:
                 raise ValueError(f"extends for spec type {name!r} cannot be combined with other fields")
             if "choices" in definition and not isinstance(definition["choices"], list):
                 raise ValueError(f"choices for spec type {name!r} must be a list")
+            if "suffixes" in definition and not isinstance(definition["suffixes"], list):
+                raise ValueError(f"suffixes for spec type {name!r} must be a list")
             if "base_type" in definition and definition["base_type"] not in ("num", "posix_path"):
                 raise ValueError(f"base_type for spec type {name!r} must be 'num' or 'posix_path'")
             spec = SpecTypeDef(
@@ -130,6 +133,7 @@ class CliDefParser:
                 max=definition.get("max"),
                 exists=definition.get("exists"),
                 kind=definition.get("kind"),
+                suffixes=definition.get("suffixes"),
                 extends=definition.get("extends"),
             )
             if "extends" in definition:

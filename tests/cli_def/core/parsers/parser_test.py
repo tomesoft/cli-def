@@ -60,6 +60,7 @@ args = [{key = "known", spec_type = "identifier"}, {key = "unknown", spec_type =
     SpecTypeDef("identifier", min=1),
     SpecTypeDef("identifier", exists=True),
     SpecTypeDef("identifier", kind="file"),
+    SpecTypeDef("identifier", suffixes=[".txt"]),
     SpecTypeDef("identifier", extends="other"),
     42,
 ])
@@ -365,6 +366,64 @@ args = [{key = "value", option = "--value", is_flag = true, spec_type = "path"}]
     assert raw is not None
     with pytest.raises(ValueError, match="cannot use path existence with a flag"):
         CliDefResolver().resolve(raw)
+
+
+@pytest.mark.parametrize(("specification", "message"), [
+    (
+        'base_type = "posix_path"\nexists = true\nsuffixes = [".toml"]',
+        "exactly one",
+    ),
+    (
+        'base_type = "posix_path"\nexists = true\nkind = "directory"\n'
+        'suffixes = [".toml"]',
+        "require kind 'file'",
+    ),
+    (
+        'base_type = "posix_path"\nexists = true\nkind = "file"\nsuffixes = []',
+        "must be non-empty",
+    ),
+    (
+        'base_type = "posix_path"\nexists = true\nkind = "file"\nsuffixes = ["toml"]',
+        "starting with '.'",
+    ),
+])
+def test_existing_path_suffixes_are_validated(specification, message):
+    with pytest.raises(ValueError, match=message):
+        CliDefParser().parse_from_toml_text(f"""
+[spec_types.path]
+{specification}
+[cli]
+key = "Demo"
+""")
+
+
+def test_programmatic_path_suffixes_require_a_file_path_definition():
+    for spec in (
+        SpecTypeDef("path", suffixes=[".toml"]),
+        SpecTypeDef("path", regex_pattern=".+", suffixes=[".toml"]),
+    ):
+        with pytest.raises(ValueError):
+            CliDefResolver().resolve(CliDef("Demo", spec_types={"path": spec}))
+
+
+def test_existing_path_suffixes_are_preserved_through_aliases():
+    raw = CliDefParser().parse_from_toml_text("""
+[spec_types.toml_file]
+base_type = "posix_path"
+exists = true
+kind = "file"
+suffixes = [".toml"]
+[spec_types.config_file]
+extends = "toml_file"
+[cli]
+key = "Demo"
+args = [{key = "path", spec_type = "config_file"}]
+""")
+    assert raw is not None
+    resolved = CliDefResolver().resolve(raw)
+    spec = resolved.arguments[0].spec_type
+    assert spec is not None
+    assert spec.suffixes == (".toml",)
 
 
 def test_numeric_choice_spec_resolves_and_restricts_argument_choices():

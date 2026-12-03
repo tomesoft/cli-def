@@ -323,20 +323,81 @@ An application can declare an existing file or directory type:
 base_type = "posix_path"
 exists = true
 kind = "file"  # omit for either a file or directory
+suffixes = [".toml"]  # optional; requires kind = "file"
 ```
 
 `kind = "directory"` requires a directory. The standard pre-dispatch hook
 checks existence, follows symbolic links, and resolves relative paths against
 the process working directory. It does not open the path or guarantee it
-remains available. Disabling the hook disables this check.
+remains available. `suffixes` restricts files by case-sensitive suffix and is
+also used by REPL path completion. Disabling the hook disables these checks.
 
 ## 🖥 Interactive Mode (REPL)
 
+Install the `repl` extra to use the interactive experience with Tab completion
+and colored prompts.
+
 ```bash
+pip install "cli-def[repl]"
 cli-def repl --file your_cli.toml
 yourcli> help
 yourcli> command arg1 --option value
 ```
+
+### Embedding the REPL in an application
+
+Load the TOML definition and call `CliSession.repl()` to launch the REPL from
+your application. `fallback_handler` is used when no command-specific handler
+is registered.
+
+```python
+from cli_def.ops import load_cli_def_path
+from cli_def.runtime import CliHandlerResult, CliSession
+
+
+def dispatch(event):
+    value = event.params.get("value")
+    print(value)
+    return CliHandlerResult.make_result(event, "value", data=value)
+
+
+cli_def = load_cli_def_path("your_cli.toml")
+if cli_def is None:
+    raise SystemExit("Could not load your_cli.toml")
+
+session = CliSession(
+    cli_def,
+    fallback_handler=dispatch,
+    cli_def_file="your_cli.toml",
+)
+session.repl(prompt="yourcli> ")
+```
+
+When `cli_def_file` is provided, the REPL's `reload` command reloads that file.
+Results are kept in `session.result_store` and can be inspected from the safe
+evaluation mode entered with `>`.
+
+Applications can register completion providers for custom specification types,
+either while creating the session or afterward:
+
+```python
+session.register_spec_type_completer(
+    "search_kind",
+    lambda context: [
+        ("source", "Application source"),
+        ("tests", "Test files"),
+    ],
+)
+```
+
+Providers can also be passed while constructing the session with
+`spec_type_completers={"search_kind": complete_search_kind}`.
+
+A provider yields strings or `(value, description)` tuples. Its `context`
+exposes `spec_type`, `argument`, `executable`, `prefix`, and
+`completed_tokens`. Aliases created with `extends` are registered by their
+resolved specification type name. Specification types based on `posix_path`
+use the built-in file and directory completer.
 
 ## 🔁 Run Another CLI (CLI chaining)
 
