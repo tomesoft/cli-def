@@ -44,21 +44,38 @@ def test_result_store_and_result_view():
         data={"answer": 42},
         message="failed",
     )
-    store.add(result)
+    store.add(result, input_line="demo")
 
     assert store.last() is result
     assert store.get(0) is result
     assert store.len() == 1
     assert store.all() == [result]
+    assert store.all_inputs() == ["demo"]
+    assert store.journal_records()[0]["input"] == "demo"
     assert store.all_data()[0]["kind"] == "FAILED"
 
     view = ResultView(result)
     assert view["answer"] == 42
+    assert view.answer == 42
+    assert "answer" in dir(view)
+    assert list(view.keys()) == ["answer"]
+    assert list(view.values()) == [42]
+    assert list(view.items()) == [("answer", 42)]
+    assert view.get("answer") == 42
+    assert view.get("missing", 0) == 0
+    with pytest.raises(AttributeError):
+        view.missing
     assert repr(view) == "{'answer': 42}"
     assert len(view) == 1
     assert bool(view)
     assert list(view) == ["answer"]
     assert "answer" in view
+
+    sequence_view = ResultView(
+        CliHandlerResult(defpath="/Demo", data=[1, 2])
+    )
+    with pytest.raises(TypeError, match="not a mapping"):
+        sequence_view.keys()
 
     cli_result = CliResult([result])
     assert cli_result.all_data()[0]["defpath"] == "/Demo"
@@ -164,13 +181,38 @@ def test_session_reload_builtins_modes_and_eval(tmp_path):
     assert not session.pop_repl_mode()
 
     with pytest.raises(EOFError):
-        session._handle_builtin("exit")
+        session._handle_builtin(":exit")
     with pytest.raises(EOFError):
-        session._handle_builtin("quit")
+        session._handle_builtin(":quit")
 
     assert session._handle_builtin("unknown") is False
+    assert session._handle_builtin("help") is True
+    assert session._handle_builtin("save") is False
+    assert session._handle_builtin("load custom.toml") is False
+    assert session._handle_builtin(":unknown") is True
+    assert session._handle_builtin(":eval") is True
+    assert session.pop_repl_mode()
     assert session._handle_builtin(">") is True
     assert session.pop_repl_mode()
+    assert session._handle_builtin("> len(out)") is True
+
+    with pytest.raises(EOFError):
+        session._handle_builtin("exit")
+
+    colliding_cli = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "Tool",
+            "show": {"aliases": ["help"]},
+            "exit": {},
+        },
+    })
+    assert colliding_cli is not None
+    colliding_session = CliSession(colliding_cli)
+    assert colliding_session._handle_builtin("help") is False
+    assert colliding_session._handle_builtin("h") is False
+    assert colliding_session._handle_builtin("exit") is False
+    with pytest.raises(EOFError):
+        colliding_session._handle_builtin(":exit")
 
 
 def test_repl_help_has_summary_and_command_levels(capsys):
@@ -207,7 +249,7 @@ def test_repl_help_has_summary_and_command_levels(capsys):
     assert cli_def is not None
     session = CliSession(cli_def)
 
-    assert session._handle_builtin("help")
+    assert session._handle_builtin(":help")
     summary = capsys.readouterr().out
     assert "\x1b[" in summary
     plain_summary = ansi_pattern.sub("", summary)
@@ -216,21 +258,21 @@ def test_repl_help_has_summary_and_command_levels(capsys):
     assert "internal" not in plain_summary
     assert "global_option" not in plain_summary
 
-    assert session._handle_builtin("help deploy")
+    assert session._handle_builtin(":help deploy")
     command_help = capsys.readouterr().out
     assert "--environment" in command_help
     assert "Target environment" in command_help
     assert "status" in command_help
 
-    assert session._handle_builtin("help deploy status")
+    assert session._handle_builtin(":help deploy status")
     subcommand_help = capsys.readouterr().out
     assert "--verbose" in subcommand_help
     assert "Show deployment status" not in subcommand_help
 
-    assert session._handle_builtin("help missing")
+    assert session._handle_builtin(":help missing")
     assert "Unknown command: missing" in capsys.readouterr().out
 
-    assert session._handle_builtin("help internal")
+    assert session._handle_builtin(":help internal")
     assert "Unknown command: internal" in capsys.readouterr().out
 
 
@@ -287,7 +329,7 @@ def test_repl_completion_suggests_commands_options_and_subcommands():
         for text, meta in session._completion_candidates([])
     }
     assert root["deploy"] == "Deploy the application"
-    assert root["help"] == "Show command help"
+    assert root[":help"] == "Show command help"
     assert root["--global"] == "Global option"
     assert "internal" not in root
 
@@ -323,7 +365,7 @@ def test_repl_completion_suggests_commands_options_and_subcommands():
     assert "--include" in after_append
     assert "-i" in after_append
 
-    help_deploy = dict(session._completion_candidates(["help", "deploy"]))
+    help_deploy = dict(session._completion_candidates([":help", "deploy"]))
     assert help_deploy["status"] == "Show deployment status"
 
     completions = list(completer.get_completions(
@@ -336,6 +378,23 @@ def test_repl_completion_suggests_commands_options_and_subcommands():
     session.push_repl_mode("eval", lambda _, line: True)
     assert list(completer.get_completions(
         Document("len("),
+        complete_event=None,
+    )) == []
+
+    eval_names = {
+        completion.display_text
+        for completion in completer.get_completions(
+            Document("le"),
+            complete_event=None,
+        )
+    }
+    assert "len" in eval_names
+    assert "len(" not in eval_names
+
+    session.pop_repl_mode()
+    session.push_repl_mode("custom", lambda _, line: True)
+    assert list(completer.get_completions(
+        Document("le"),
         complete_event=None,
     )) == []
 
@@ -538,6 +597,198 @@ def test_repl_custom_spec_type_completer():
         session.register_spec_type_completer("bad", None)
 
 
+def test_repl_eval_completion_uses_result_values():
+    pytest.importorskip("prompt_toolkit")
+    from prompt_toolkit.document import Document
+
+    session = CliSession(load_minimum())
+    session.result_store.add(CliHandlerResult(
+        defpath="/MinimumCLI",
+        data={
+            "alpha": {"count": 2},
+            "beta": 1,
+        },
+    ))
+    session.push_repl_mode("eval", lambda _, line: True)
+    completer = CliReplCompleter(session)
+
+    key_completions = {
+        completion.display_text: completion.text
+        for completion in completer.get_completions(
+            Document('_["al'),
+            complete_event=None,
+        )
+    }
+    assert key_completions == {"'alpha'": 'pha"]'}
+
+    nested_attributes = {
+        completion.display_text
+        for completion in completer.get_completions(
+            Document('_["alpha"].ke'),
+            complete_event=None,
+        )
+    }
+    assert "keys" in nested_attributes
+
+    result_attributes = {
+        completion.display_text: completion.text
+        for completion in completer.get_completions(
+            Document("out[0].al"),
+            complete_event=None,
+        )
+    }
+    assert result_attributes == {"alpha": "pha"}
+    assert session._repl_eval_expression("out[0].alpha") == {"count": 2}
+
+    result_fields = {
+        completion.display_text: completion.text
+        for completion in completer.get_completions(
+            Document("out[0]"),
+            complete_event=None,
+        )
+    }
+    assert result_fields == {
+        "alpha": ".alpha",
+        "beta": ".beta",
+        "get": ".get",
+        "items": ".items",
+        "keys": ".keys",
+        "values": ".values",
+    }
+
+    nested_result_fields = {
+        completion.display_text: completion.text
+        for completion in completer.get_completions(
+            Document("list(_."),
+            complete_event=None,
+        )
+    }
+    assert nested_result_fields == {
+        "alpha": "alpha",
+        "beta": "beta",
+        "data": "data",
+        "get": "get",
+        "items": "items",
+        "keys": "keys",
+        "values": "values",
+    }
+
+    nested_result_target = {
+        completion.display_text
+        for completion in completer.get_completions(
+            Document("list(_"),
+            complete_event=None,
+        )
+    }
+    assert nested_result_target >= {"alpha", "keys"}
+
+    list_attributes = {
+        completion.display_text
+        for completion in completer.get_completions(
+            Document("out[0].__iter"),
+            complete_event=None,
+        )
+    }
+    assert "__iter__" in list_attributes
+
+    filtered_root = {
+        completion.display_text
+        for completion in completer.get_completions(
+            Document("raw_"),
+            complete_event=None,
+        )
+    }
+    assert filtered_root == {"raw_out"}
+
+    conversion_names = {
+        completion.display_text
+        for completion in completer.get_completions(
+            Document("l"),
+            complete_event=None,
+        )
+    }
+    assert "list" in conversion_names
+    assert conversion_names >= {"len", "list"}
+    assert session._repl_eval_expression("list(_.keys())") == ["alpha", "beta"]
+    assert session._repl_eval_expression("set(_.keys())") == {"alpha", "beta"}
+    assert session._repl_eval_expression("dict(_)") == {
+        "alpha": {"count": 2},
+        "beta": 1,
+    }
+    assert session._repl_eval_expression("tuple(_.keys())") == ("alpha", "beta")
+    assert session._repl_eval_expression("all([True, 1])") is True
+    assert session._repl_eval_expression("list(enumerate(range(2)))") == [
+        (0, 0),
+        (1, 1),
+    ]
+
+    session._eval_mode("str(list(_.keys()))")
+    assert session.result_store.last().data == "['alpha', 'beta']"
+    assert session._repl_eval_expression("in[-1]") == "str(list(_.keys()))"
+    assert session._repl_eval_expression("In[-1]") == "str(list(_.keys()))"
+
+    session._store_eval_result(3)
+    assert session._repl_eval_expression("_ + 1") == 4
+    assert session._repl_eval_expression("int(_) + 1") == 4
+    assert session._repl_eval_expression("out[-1] + 1") == 4
+    assert session._repl_eval_expression("int(out[-1]) + 1") == 4
+
+    before_reference_eval = session.result_store.len()
+    session._eval_mode("_")
+    session._eval_mode("out[0]")
+    session._eval_mode('_["alpha"]')
+    assert session.result_store.len() == before_reference_eval
+
+    before_failed_eval = session.result_store.len()
+    session._eval_mode("missing_name")
+    assert session.result_store.len() == before_failed_eval
+
+
+def test_repl_journal_records_inputs_and_saves_jsonl(
+        tmp_path, monkeypatch, capsys):
+    from pathlib import Path
+    import json
+
+    monkeypatch.chdir(tmp_path)
+    session = CliSession(load_minimum())
+    session.result_store.add(
+        CliHandlerResult(
+            defpath="/MinimumCLI",
+            data={Path("example.toml"): "value"},
+        ),
+        input_line="scan .",
+    )
+    session._store_eval_result({"count": 1}, input_line="dict(count=1)")
+
+    assert session._repl_eval_expression("in[0]") == "scan ."
+    assert session._repl_eval_expression("in[1]") == "dict(count=1)"
+
+    assert session._handle_builtin(":save")
+    default_path = tmp_path / "repl-journal.jsonl"
+    records = [
+        json.loads(line)
+        for line in default_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert records[0] == {
+        "index": 0,
+        "input": "scan .",
+        "defpath": "/MinimumCLI",
+        "kind": "OK",
+        "data": {"example.toml": "value"},
+        "message": None,
+    }
+    assert records[1]["input"] == "dict(count=1)"
+    assert records[1]["data"] == {"count": 1}
+    assert "[saved] repl-journal.jsonl" in capsys.readouterr().out
+
+    custom_path = tmp_path / "custom journal.jsonl"
+    assert session._handle_builtin(f':save "{custom_path}"')
+    assert custom_path.exists()
+
+    assert session._handle_builtin(":save one two")
+    assert "Usage: save [path]" in capsys.readouterr().out
+
+
 def test_session_keeps_pre_dispatch_hook_after_reload():
     cli_def = load_minimum()
     seen = []
@@ -573,7 +824,7 @@ def test_repl_runs_command_and_exposes_results_to_eval(monkeypatch, capsys):
     path = Path(__file__).parent.parent.parent / "data" / "cli_def_command.toml"
     cli_def = CliDefParser().parse_from_toml(path)
     assert cli_def is not None
-    inputs = iter(["command1", ">", "len(out)", "", "exit"])
+    inputs = iter(["command1", ">", "len(out)", "", ":exit"])
     prompts = []
 
     def read_line(prompt):
@@ -586,10 +837,12 @@ def test_repl_runs_command_and_exposes_results_to_eval(monkeypatch, capsys):
 
     session.repl()
 
-    assert session.result_store.len() == 1
-    assert session.result_store.last().data == {"ok": True}
+    assert session.result_store.len() == 2
+    assert session.result_store.get(0).data == {"ok": True}
+    assert session.result_store.last().data == 1
     assert all("\x1b[" in prompt for prompt in prompts)
     assert "eval>>" in prompts[2]
     output = capsys.readouterr().out
     assert "-> out[0]" in output
     assert "\n1\n" in output
+    assert "-> out[1]" in output

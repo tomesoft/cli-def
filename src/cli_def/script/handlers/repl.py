@@ -53,7 +53,7 @@ def run_repl(event: CliEvent):
     else:
         child_ctx = None
 
-    print("Type 'help' to list commands, 'exit' to exit")
+    print("Type ':help' to list commands, ':exit' to exit")
     session = CliSession(
         cli_def,
         fallback_handler=print_handler,

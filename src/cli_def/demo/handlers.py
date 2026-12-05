@@ -32,7 +32,7 @@ def run_demo(event: CliEvent):
     CliDefDumper.dump_pretty(cli_def, as_help=True)
 
     print(f"=== demo: {profile} ===")
-    print("Type 'help' to list commands, 'exit' to exit")
+    print("Type ':help' to list commands, ':exit' to exit")
 
     # go repl 
     session = CliSession(

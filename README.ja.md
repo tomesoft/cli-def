@@ -170,7 +170,7 @@ cli-def demo beginner
 beginner プロファイルは beginner.toml を読み込みます（詳細は GitHub リポジトリを参照してください）。
 
 ```text
-Type 'help' to list commands, 'exit' to exit
+Type ':help' to list commands, ':exit' to exit
 demo[beginner]> echo a b c d
 a b c d
 
@@ -341,9 +341,27 @@ Tab補完と色付きプロンプトを含む対話機能を使う場合は、`r
 ```bash
 pip install "cli-def[repl]"
 cli-def repl --file your_cli.toml
-yourcli> help
+yourcli> :help
 yourcli> command arg1 --option value
 ```
+
+アプリケーションのコマンドと衝突しないよう、REPL組み込みコマンドは `:`
+名前空間に予約されています。
+
+- `:help [command]`
+- `:load path`
+- `:reload`
+- `:save [path]`
+- `:eval [expression]`
+- `:exit` / `:quit`
+
+evalモードへ入る短縮入力として従来の `>` も利用できます。`> expression` で
+一行だけ評価することもできます。
+
+利便性のため、アプリケーション側に同名のコマンドまたはaliasが定義されていない
+場合、`help`、`exit`、`quit` はコロンなしでも組み込みとして動作します。衝突する
+場合はコロンなし入力がアプリケーションコマンドになり、`:help`、`:exit`、`:quit`
+で組み込みを強制できます。`load` と `save` は常にコロン付きのみです。
 
 ### アプリケーションへの組み込み
 
@@ -374,9 +392,26 @@ session = CliSession(
 session.repl(prompt="yourcli> ")
 ```
 
-`cli_def_file` を指定すると、REPLの `reload` コマンドから同じファイルを再読み込み
-できます。結果は `session.result_store` に保存され、`>` で入る安全なevalモードから
-参照できます。
+`cli_def_file` を指定すると、REPLの `:reload` コマンドから同じファイルを再読み込み
+できます。結果は `session.result_store` に保存され、`:eval` で入る安全なevalモードから
+参照できます。evalモードでは `out`、`raw_out`、`_`、safe builtin、Python
+キーワード、結果オブジェクトの属性、辞書キーもTab補完できます。正常に評価された式の
+結果は `out` に追加されます。単純な値参照（`_`、`out[0]`、`_["key"]` など）と
+失敗した式は追加されません。`out[n]` に対応する入力は `in[n]`（または `In[n]`）
+から参照できます。
+
+セッション履歴はJSON Lines形式で保存できます。
+
+```text
+cli-def> :save
+[saved] repl-journal.jsonl
+
+cli-def> :save session.jsonl
+[saved] session.jsonl
+```
+
+各行には入力、結果、コマンドの `defpath`、種類、メッセージが含まれます。
+`:save` は既定でカレントディレクトリの `repl-journal.jsonl` へ上書き保存します。
 
 補完できる仕様型をアプリケーション側で持つ場合は、セッション作成時または作成後に
 補完providerを登録できます。

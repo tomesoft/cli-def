@@ -167,7 +167,7 @@ cli-def demo beginner
 beginner profile reads in beginner.toml (see GitHub repository for details)
 
 ```text
-Type 'help' to list commands, 'exit' to exit
+Type ':help' to list commands, ':exit' to exit
 demo[beginner]> echo a b c d
 a b c d
 
@@ -340,9 +340,27 @@ and colored prompts.
 ```bash
 pip install "cli-def[repl]"
 cli-def repl --file your_cli.toml
-yourcli> help
+yourcli> :help
 yourcli> command arg1 --option value
 ```
+
+REPL built-ins are reserved in the `:` namespace so they do not conflict with
+application commands:
+
+- `:help [command]`
+- `:load path`
+- `:reload`
+- `:save [path]`
+- `:eval [expression]`
+- `:exit` / `:quit`
+
+`>` remains available as a shorter alias for entering evaluation mode, and
+`> expression` evaluates one expression.
+
+For convenience, unprefixed `help`, `exit`, and `quit` also act as built-ins
+when the application does not define a command or alias with that name. If
+there is a collision, use the application command unprefixed or force the
+built-in with `:help`, `:exit`, or `:quit`. `load` and `save` remain colon-only.
 
 ### Embedding the REPL in an application
 
@@ -373,9 +391,27 @@ session = CliSession(
 session.repl(prompt="yourcli> ")
 ```
 
-When `cli_def_file` is provided, the REPL's `reload` command reloads that file.
+When `cli_def_file` is provided, the REPL's `:reload` command reloads that file.
 Results are kept in `session.result_store` and can be inspected from the safe
-evaluation mode entered with `>`.
+evaluation mode entered with `:eval`.
+The evaluation mode also completes `out`, `raw_out`, `_`, safe builtins, Python
+keywords, object attributes, and mapping keys with Tab. Calculated expressions
+are appended to `out`; simple references such as `_`, `out[0]`, and
+`_["key"]`, as well as failed expressions, are not stored. The input associated
+with `out[n]` is available as `in[n]` or `In[n]`.
+
+The session history can be saved as JSON Lines:
+
+```text
+cli-def> :save
+[saved] repl-journal.jsonl
+
+cli-def> :save session.jsonl
+[saved] session.jsonl
+```
+
+Each line contains the input, result, command `defpath`, kind, and message.
+`:save` overwrites `repl-journal.jsonl` in the current directory by default.
 
 Applications can register completion providers for custom specification types,
 either while creating the session or afterward:

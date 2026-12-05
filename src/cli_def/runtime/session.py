@@ -14,7 +14,15 @@ from dataclasses import dataclass
 import logging
 import os
 import pprint
+import re
+import json
+import shlex
+import io
 import sys
+import ast
+import keyword
+import tokenize
+from pathlib import Path
 try:
     import readline
 except ImportError:
@@ -103,21 +111,25 @@ SpecTypeCompleter = Callable[
 
 class CliReplCompleter(CliReplCompleterBase):
     BUILTIN_COMMANDS = (
-        ("help", "Show command help"),
-        ("reload", "Reload the current CLI definition"),
-        ("load", "Load a CLI definition file"),
-        ("exit", "Exit the REPL"),
-        ("quit", "Exit the REPL"),
-        (">", "Enter expression evaluation mode"),
+        (":help", "Show command help"),
+        (":reload", "Reload the current CLI definition"),
+        (":load", "Load a CLI definition file"),
+        (":save", "Save the REPL journal"),
+        (":eval", "Enter expression evaluation mode"),
+        (":exit", "Exit the REPL"),
+        (":quit", "Exit the REPL"),
     )
 
     def __init__(self, session: CliSession):
         self.session = session
 
     def get_completions(self, document: Any, complete_event: Any):
-        if self.session._mode_stack:
-            return
         if _Completion is None:
+            return
+        if self.session._mode_stack:
+            mode = self.session._mode_stack[-1]
+            if mode.name == "eval":
+                yield from self.session._eval_completions(document.text_before_cursor)
             return
 
         text = document.text_before_cursor
@@ -225,6 +237,7 @@ class CliReplCompleter(CliReplCompleterBase):
 # --------------------------------------------------------------------------------
 class CliSession(CliSessionProtocol):
     _DEFAULT_PROMPT="cli-def> "
+    _DEFAULT_JOURNAL_PATH = "repl-journal.jsonl"
 
     SAFE_BUILTINS = {
         "len": len,
@@ -232,6 +245,20 @@ class CliSession(CliSessionProtocol):
         "min": min,
         "max": max,
         "sum": sum,
+        "list": list,
+        "set": set,
+        "tuple": tuple,
+        "dict": dict,
+        "str": str,
+        "repr": repr,
+        "bool": bool,
+        "int": int,
+        "float": float,
+        "enumerate": enumerate,
+        "zip": zip,
+        "range": range,
+        "any": any,
+        "all": all,
     }
 
     SAFE_GLOBALS = {
@@ -407,7 +434,7 @@ class CliSession(CliSessionProtocol):
             self,
             completed_tokens: list[str],
         ) -> list[tuple[str, str]]:
-        if completed_tokens and completed_tokens[0] == "help":
+        if completed_tokens and completed_tokens[0] == ":help":
             completed_tokens = completed_tokens[1:]
             include_builtins = False
         else:
@@ -448,6 +475,180 @@ class CliSession(CliSessionProtocol):
             )
 
         return list(dict.fromkeys(candidates))
+
+
+    def _eval_completions(self, text: str):
+        if _Completion is None:
+            return
+        if not text:
+            candidates = self._eval_top_level_names()
+            for name, description in candidates:
+                yield _Completion(name, display_meta=description)
+            return
+
+        completion_text = self._eval_completion_fragment(text)
+        key_match = self._eval_key_prefix(completion_text)
+        if key_match is not None:
+            container_text, quote, prefix = key_match
+            container = self._resolve_eval_completion_target(container_text)
+            if container is not None:
+                for key in self._mapping_keys(container):
+                    if isinstance(key, str) and key.startswith(prefix):
+                        display = repr(key)
+                        completion = key[len(prefix):] + quote + "]"
+                        yield _Completion(
+                            completion,
+                            start_position=0,
+                            display=display,
+                            display_meta="mapping key",
+                        )
+            return
+
+        dot_match = self._eval_attribute_prefix(completion_text)
+        if dot_match is not None:
+            target_text, prefix = dot_match
+            target = self._resolve_eval_completion_target(target_text)
+            if target is not None:
+                for name in dir(target):
+                    if (
+                        name.startswith(prefix)
+                        and (not name.startswith("_") or prefix.startswith("_"))
+                    ):
+                        yield _Completion(
+                            name[len(prefix):],
+                            start_position=0,
+                            display=name,
+                            display_meta=self._eval_attribute_description(target, name),
+                        )
+            return
+
+        target = self._resolve_eval_completion_target(completion_text)
+        if isinstance(target, ResultView):
+            for name in target._completion_keys():
+                yield _Completion(
+                    f".{name}",
+                    start_position=0,
+                    display=name,
+                    display_meta="result field",
+                )
+            return
+
+        prefix_match = self._eval_identifier_prefix(completion_text)
+        if prefix_match is not None:
+            prefix = prefix_match
+            for name, description in self._eval_top_level_names():
+                if name.startswith(prefix):
+                    yield _Completion(
+                        name[len(prefix):],
+                        start_position=0,
+                        display=name,
+                        display_meta=description,
+                    )
+
+
+    def _eval_top_level_names(self) -> list[tuple[str, str]]:
+        context = self._repl_eval_context()
+        candidates = [
+            (name, type(value).__name__)
+            for name, value in sorted(context.items())
+            if not name.startswith("__")
+        ]
+        candidates.extend(
+            (name, "safe builtin")
+            for name in sorted(self.SAFE_BUILTINS)
+        )
+        candidates.extend(
+            (name, "keyword")
+            for name in keyword.kwlist
+        )
+        return list(dict.fromkeys(candidates))
+
+
+    @staticmethod
+    def _eval_identifier_prefix(text: str) -> str | None:
+        match = re.search(r"([A-Za-z_]\w*)$", text)
+        return match.group(1) if match else None
+
+
+    @staticmethod
+    def _eval_completion_fragment(text: str) -> str:
+        match = re.search(r"(?:^|[,(]\s*)([^,()]*)$", text)
+        return match.group(1) if match else text
+
+
+    @staticmethod
+    def _eval_attribute_prefix(text: str) -> tuple[str, str] | None:
+        match = re.search(r"(.+)\.([A-Za-z_]\w*)?$", text)
+        if match is None:
+            return None
+        return match.group(1), match.group(2) or ""
+
+
+    @staticmethod
+    def _eval_key_prefix(text: str) -> tuple[str, str, str] | None:
+        match = re.search(
+            r"(.+)\[\s*([\"'])([^\"']*)$",
+            text,
+        )
+        if match is None:
+            return None
+        return match.group(1), match.group(2), match.group(3)
+
+
+    def _resolve_eval_completion_target(self, text: str) -> Any | None:
+        try:
+            node = ast.parse(
+                self._normalize_repl_eval_expression(text),
+                mode="eval",
+            ).body
+            return self._resolve_eval_ast(node)
+        except (SyntaxError, AttributeError, KeyError, IndexError, TypeError):
+            return None
+
+
+    def _resolve_eval_ast(self, node: ast.AST) -> Any:
+        context = self._repl_eval_context()
+        if isinstance(node, ast.Name):
+            if node.id in context:
+                return context[node.id]
+            if node.id in self.SAFE_BUILTINS:
+                return self.SAFE_BUILTINS[node.id]
+            raise AttributeError(node.id)
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Attribute):
+            return getattr(self._resolve_eval_ast(node.value), node.attr)
+        if isinstance(node, ast.Subscript):
+            target = self._resolve_eval_ast(node.value)
+            index = self._resolve_eval_ast(node.slice)
+            return target[index]
+        if (
+            isinstance(node, ast.UnaryOp)
+            and isinstance(node.op, ast.USub)
+            and isinstance(node.operand, ast.Constant)
+            and isinstance(node.operand.value, (int, float))
+        ):
+            return -node.operand.value
+        raise TypeError(f"Unsupported completion expression: {type(node).__name__}")
+
+
+    @staticmethod
+    def _mapping_keys(value: Any) -> list[Any]:
+        if isinstance(value, dict):
+            return list(value)
+        try:
+            return list(value)
+        except (TypeError, AttributeError):
+            return []
+
+
+    @staticmethod
+    def _eval_attribute_description(target: Any, name: str) -> str:
+        try:
+            value = getattr(target, name)
+        except (AttributeError, TypeError):
+            return type(target).__name__
+        return "method" if callable(value) else type(value).__name__
 
 
     @staticmethod
@@ -634,6 +835,7 @@ class CliSession(CliSessionProtocol):
                 self.execute_line(line)
                 after_result_len = self.result_store.len()
                 if after_result_len != before_result_len:
+                    self.result_store.set_last_input(line)
                     print()
                     print(self._prompt_renderer.render_text(
                         f"-> out[{after_result_len-1}]",
@@ -655,31 +857,6 @@ class CliSession(CliSessionProtocol):
     # --- built-in commands -----------------------------------------
 
     def _handle_builtin(self, line: str) -> bool:
-        if line in ("exit", "quit"):
-            raise EOFError()
-
-        if line == "help" or line.startswith("help "):
-            command_path = line.split()[1:]
-            self.runner.show_repl_help(command_path)
-            return True
-
-        if line == "reload":
-            if self.reload_from_file():
-                print(self._prompt_renderer.render_text(
-                    "[reloaded]",
-                    Style(fg_color="green"),
-                ))
-            return True
-
-        if line.startswith("load "):
-            path = line.split(" ", 1)[1]
-            if self.reload_from_file(path):
-                print(self._prompt_renderer.render_text(
-                    f"[loaded] {path}",
-                    Style(fg_color="green"),
-                ))
-            return True
-
         if line == ">":
             self.push_repl_mode(
                 "eval",
@@ -687,9 +864,98 @@ class CliSession(CliSessionProtocol):
                 "eval>> "
             )
             return True
-
         if line.startswith(">"):
             possible_expr = line[1:].strip()
+            if possible_expr:
+                try:
+                    evaluated = self._repl_eval_expression(possible_expr)
+                    pprint.pprint(evaluated)
+                except Exception as e:
+                    print(self._prompt_renderer.render_text(
+                        f"Error: {type(e).__name__}: {e}",
+                        Style(fg_color="red"),
+                    ))
+                return True
+            return False
+
+        explicit_builtin = line.startswith(":")
+        builtin_line = line[1:] if explicit_builtin else line
+        command, _, argument = builtin_line.partition(" ")
+        if (
+            not explicit_builtin
+            and (
+                command not in ("help", "exit", "quit")
+                or self._has_application_command(command)
+            )
+        ):
+            return False
+
+        if command in ("exit", "quit"):
+            raise EOFError()
+
+        if command == "help":
+            command_path = argument.split()
+            self.runner.show_repl_help(command_path)
+            return True
+
+        if command == "reload":
+            if argument:
+                print(self._prompt_renderer.render_text(
+                    "Usage: :reload",
+                    Style(fg_color="red"),
+                ))
+                return True
+            if self.reload_from_file():
+                print(self._prompt_renderer.render_text(
+                    "[reloaded]",
+                    Style(fg_color="green"),
+                ))
+            return True
+
+        if command == "load":
+            if not argument:
+                print(self._prompt_renderer.render_text(
+                    "Usage: :load path",
+                    Style(fg_color="red"),
+                ))
+                return True
+            path_parts = shlex.split(argument)
+            if len(path_parts) != 1:
+                print(self._prompt_renderer.render_text(
+                    "Usage: :load path",
+                    Style(fg_color="red"),
+                ))
+                return True
+            path = path_parts[0]
+            if self.reload_from_file(path):
+                print(self._prompt_renderer.render_text(
+                    f"[loaded] {path}",
+                    Style(fg_color="green"),
+                ))
+            return True
+
+        if command == "save":
+            try:
+                self._save_journal(
+                    f"save {argument}" if argument else "save"
+                )
+            except (OSError, ValueError) as exc:
+                print(self._prompt_renderer.render_text(
+                    f"[error] Could not save journal: {exc}",
+                    Style(fg_color="red"),
+                ))
+            return True
+
+        if command == "eval" and not argument:
+            self.push_repl_mode(
+                "eval",
+                lambda _, x: self._eval_mode(x),
+                "eval>> "
+            )
+            return True
+
+        if command == "eval" and argument:
+            possible_expr = argument.strip()
             logging.debug(f"@@@ possible_expr={possible_expr!r}")
             try:
                 evaluated = self._repl_eval_expression(possible_expr)
@@ -701,7 +967,55 @@ class CliSession(CliSessionProtocol):
                 ))
             return True
 
-        return False
+        print(self._prompt_renderer.render_text(
+            f"Unknown REPL command: :{command}",
+            Style(fg_color="red"),
+        ))
+        return True
+
+
+    def _has_application_command(self, name: str) -> bool:
+        return any(
+            command.key == name or name in command.aliases
+            for command in self.runner.cli_def_resolved.commands
+        )
+
+
+    def _save_journal(self, line: str) -> Path:
+        parts = shlex.split(line)
+        if len(parts) > 2:
+            raise ValueError("Usage: save [path]")
+        path = Path(parts[1] if len(parts) == 2 else self._DEFAULT_JOURNAL_PATH)
+        with path.open("w", encoding="utf-8") as journal:
+            for record in self.result_store.journal_records():
+                json.dump(
+                    self._journal_json_value(record),
+                    journal,
+                    ensure_ascii=False,
+                    sort_keys=False,
+                )
+                journal.write("\n")
+        print(self._prompt_renderer.render_text(
+            f"[saved] {path}",
+            Style(fg_color="green"),
+        ))
+        return path
+
+
+    @classmethod
+    def _journal_json_value(cls, value: Any) -> Any:
+        if value is None or isinstance(value, (str, int, float, bool)):
+            return value
+        if isinstance(value, Path):
+            return str(value)
+        if isinstance(value, Mapping):
+            return {
+                str(key): cls._journal_json_value(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return [cls._journal_json_value(item) for item in value]
+        return repr(value)
 
 
     # --- eval mode  ------------------------------------------------------
@@ -716,6 +1030,8 @@ class CliSession(CliSessionProtocol):
         try:
             evaluated = self._repl_eval_expression(possible_expr)
             pprint.pprint(evaluated)
+            if self._should_store_eval_result(possible_expr):
+                self._store_eval_result(evaluated, possible_expr)
         except Exception as e:
             print(self._prompt_renderer.render_text(
                 f"Error: {type(e).__name__}: {e}",
@@ -724,13 +1040,89 @@ class CliSession(CliSessionProtocol):
         return True
 
 
-    def _repl_eval_expression(self, expr):
+    @staticmethod
+    def _should_store_eval_result(expression: str) -> bool:
+        try:
+            node = ast.parse(
+                CliSession._normalize_repl_eval_expression(expression),
+                mode="eval",
+            ).body
+        except SyntaxError:
+            return False
+        return not isinstance(
+            node,
+            (ast.Name, ast.Constant, ast.Attribute, ast.Subscript),
+        )
+
+
+    def _store_eval_result(
+            self,
+            value: Any,
+            input_line: str | None = None,
+            ) -> CliHandlerResult:
+        result = CliHandlerResult(
+            defpath="/cli-def/repl/eval",
+            data=value,
+            message="eval result",
+        )
+        self.result_store.add(result, input_line=input_line)
+        print()
+        print(self._prompt_renderer.render_text(
+            f"-> out[{self.result_store.len()-1}]",
+            Style(fg_color="green"),
+        ))
+        return result
+
+
+    def _repl_eval_context(self):
         out_views = [ResultView(r) for r in self.result_store.all()]
-        last_out_view = out_views[-1] if len(out_views) else None
-        context = {
+        last_result = self.result_store.last()
+        last_out_value = None
+        if last_result is not None:
+            last_out_value = (
+                ResultView(last_result)
+                if isinstance(last_result.data, Mapping)
+                else last_result.data
+            )
+        return {
             "raw_out": self.result_store.all_data(),
             "out": out_views,
-            "_": last_out_view,
+            "In": self.result_store.all_inputs(),
+            "in": self.result_store.all_inputs(),
+            "_": last_out_value,
         }
 
-        return eval(expr, self.SAFE_GLOBALS, context)
+
+    @staticmethod
+    def _normalize_repl_eval_expression(expr: str) -> str:
+        try:
+            tokens = list(tokenize.generate_tokens(io.StringIO(expr).readline))
+        except (tokenize.TokenError, IndentationError):
+            return expr
+        normalized = []
+        for index, token in enumerate(tokens):
+            if (
+                token.type == tokenize.NAME
+                and token.string == "in"
+                and index + 1 < len(tokens)
+                and tokens[index + 1].type == tokenize.OP
+                and tokens[index + 1].string == "["
+            ):
+                token = tokenize.TokenInfo(
+                    token.type,
+                    "In",
+                    token.start,
+                    token.end,
+                    token.line,
+                )
+            normalized.append(token)
+        return tokenize.untokenize(normalized)
+
+
+    def _repl_eval_expression(self, expr):
+        context = self._repl_eval_context()
+        return eval(
+            self._normalize_repl_eval_expression(expr),
+            self.SAFE_GLOBALS,
+            context,
+        )
