@@ -303,6 +303,7 @@ class CliSession(CliSessionProtocol):
         self.runner = CliRunner(
             self.cli_def,
             fallback_handler=self.fallback_handler,
+            default_ctx=self.runtime_ctx,
             session=self,
             pre_dispatch_hook=self.pre_dispatch_hook,
             spec_type_mode=self.spec_type_mode,

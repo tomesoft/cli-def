@@ -14,6 +14,7 @@ from ..core.models import (
     MultDef,
 )
 from ..core.models.spec_type import SpecTypeValidationMode
+from ..core.parser import ArgumentParseResult
 
 from .handler_support import get_registered_handler
 from .context import CliRuntimeContext
@@ -75,6 +76,28 @@ class CliDispatcher:
             ctx: CliRuntimeContext|None = None,
             ) -> Any: # args: argparse.Namespace
         event = self._build_event(args, extra_args=extra_args, ctx=ctx)
+        return self._dispatch_event(event)
+
+    def dispatch_parsed(
+            self,
+            parsed: ArgumentParseResult,
+            ctx: CliRuntimeContext|None = None,
+            ) -> Any:
+        if not parsed.ok:
+            raise ValueError("Cannot dispatch an unsuccessful parse result")
+        if parsed.command is None:
+            raise RuntimeError("No command found in parse result")
+        command = parsed.command
+        if not isinstance(command, (ResolvedCliDef, ResolvedCommandDef)):
+            raise RuntimeError(f"Unsupported parsed command: {command!r}")
+        event = CliEvent.create(
+            path=command.get_command_sequence(),
+            command=command,
+            params=self._normalize(command, parsed.params),
+            event_source=self,
+            extra_args=parsed.extra_args,
+            ctx=ctx,
+        )
         return self._dispatch_event(event)
 
 
@@ -151,7 +174,11 @@ class CliDispatcher:
         return event
 
 
-    def _normalize(self, command: ResolvedCommandDef, params: Mapping[str, Any]):
+    def _normalize(
+            self,
+            command: ResolvedExecutableNode,
+            params: Mapping[str, Any],
+            ):
         result = {}
 
         params = dict(params)
@@ -183,7 +210,7 @@ class CliDispatcher:
 
         return result
 
-    def _resolve_handler(self, command: ResolvedCommandDef):
+    def _resolve_handler(self, command: ResolvedExecutableNode):
         path = command.defpath  # "MyCLI/command1"
 
         handler = get_registered_handler(path)

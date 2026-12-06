@@ -187,6 +187,29 @@ cli-def demo advanced
 See profiles:
 https://github.com/tomesoft/cli-def/tree/main/src/cli_def/demo/profiles
 
+## Experimental native backend
+
+The experimental native parser can be selected from the CLI:
+
+```bash
+cli-def --backend native run example.toml
+cli-def --backend native repl --file example.toml
+```
+
+The selection is propagated to the CLI executed by `run` or `repl` unless
+`--no-ctx-propagate` is specified. The default remains `argparse`. Early CLI
+options use the native parser for all backends; REPL `:help <command>` still
+uses `argparse`. With the native backend, `--help` lists the selected command's
+subcommands, or its arguments in the resolved help table if it has none. Root
+help also shows active early options. Leaf help includes a `usage:` line;
+`CliDefDumper.format_usage(resolved_command)` generates it as plain text, or
+with ANSI colors when `color=True`.
+
+The native parser returns parameter bindings as a `ParamsView`, which supports
+mapping and attribute access. It snapshots the bindings without copying their
+values. Keys that collide with methods such as `items` require bracket access.
+Handlers still receive `event.params` as a `dict`.
+
 ## Pre-dispatch hook
 
 An application can provide a single hook to inspect the normalized event before

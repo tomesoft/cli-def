@@ -1,6 +1,7 @@
 # cli_def/runtime/utils.py
 from __future__ import annotations
 from typing import Sequence, Any
+from collections.abc import Mapping
 
 import argparse
 import logging
@@ -9,19 +10,21 @@ from .context import CliRuntimeContext
 
 
 def make_runtime_context(
-        args: argparse.Namespace|None = None,
+        args: Mapping[str, Any]|argparse.Namespace|None = None,
         default_ctx: CliRuntimeContext|None = None,
     ) -> CliRuntimeContext:
     if args is None:
         return default_ctx or CliRuntimeContext()
 
+    if isinstance(args, argparse.Namespace):
+        args = vars(args)
     ctx = CliRuntimeContext(
-        debug=bool(getattr(args, "debug", False)),
-        verbose=bool(getattr(args, "verbose", False)),
-        lang=getattr(args, "lang", "en"),
-        backend=getattr(args, "backend", None),
+        debug=bool(args.get("debug", False)),
+        verbose=bool(args.get("verbose", False)),
+        lang=args.get("lang", "en"),
+        backend=args.get("backend", None),
         extra={
-            k: v for k, v in vars(args).items()
+            k: v for k, v in args.items()
             if not k.startswith("_") and
                 not k in ("debug", "verbose", "lang", "backend")
         }

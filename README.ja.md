@@ -190,6 +190,42 @@ cli-def demo advanced
 プロファイル:
 https://github.com/tomesoft/cli-def/tree/main/src/cli_def/demo/profiles
 
+## backend 非依存パーサー（試作）
+
+`native` を指定すると、argparse や click を使わず、解決済みの CLI 定義と
+入力トークン列からハンドラーイベントを構築します。
+
+```python
+runner = CliRunner(cli_def, default_backend="native")
+result = runner.run(["run", "--name", "Ada"])
+```
+
+CLI からも指定できます。選択は `run` や `repl` の対象にも引き継がれます
+（`--no-ctx-propagate` を指定した場合を除く）。CLI 自体の早期オプション解析には、
+選択された backend にかかわらず native パーサーを使用します。
+
+```bash
+cli-def --backend native run example.toml
+cli-def --backend native repl --file example.toml
+```
+
+native backend の `--help` は、選択したコマンドにサブコマンドがあればその一覧を、
+なければそのコマンドの引数を解決済みヘルプ表で表示します。
+ルートヘルプには有効な早期オプションも表示されます。
+末端のヘルプには ANSI 色付きの `usage:` 行が付き、
+`CliDefDumper.format_usage(resolved_command)` でプレーンテキストを、
+`color=True` で色付きの文字列を生成できます。
+REPL の `:help <command>` は現在も argparse を使用します。
+`CliArgumentParser` の解析結果 `result.params` と早期解析後の値には
+`ParamsView` を使用します。キー・属性の両方で参照できますが、キーの追加・変更は
+できません。元の mapping のキーと値の対応はコピーされますが、値自体はコピーされません。
+`get`、`items` など既存属性と同名のキーは `params["items"]` のように参照します。
+既存のハンドラーに渡す `event.params` は従来どおり `dict` です。
+現在の試作では、コマンド／サブコマンド、別名、option、positional argument、
+`mult`、`action = "append"`、default、bind、choices、未認識引数の転送を扱います。
+構文エラー時はハンドラーを実行せず終了コード `2` を返します。
+これは移植用コアの検証段階であり、既存の argparse / click backend はそのまま利用できます。
+
 ## ディスパッチ前フック
 
 正規化済みのイベントをハンドラー実行前に確認するフックを一つ指定できます。

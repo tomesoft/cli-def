@@ -19,6 +19,7 @@ from .spec_type_support import (
     validate_argument_spec_types,
     transform_argument_values,
 )
+from ..core.parser import ParamsView
 
 __all__ = [
     "CliRunner",
@@ -38,4 +39,5 @@ __all__ = [
     "empty_pre_dispatch_hook",
     "validate_argument_spec_types",
     "transform_argument_values",
+    "ParamsView",
 ]

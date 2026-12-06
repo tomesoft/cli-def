@@ -3,14 +3,16 @@ from __future__ import annotations
 from typing import Sequence, Any, Tuple, Iterable, Callable
 
 from ..core.models import (
-    CliDef,
     CliDefNode,
     MultDef,
 )
 from ..core.models import (
-    ResolvedCliDef,
     ResolvedCliDefNode,
+    ResolvedArgumentDef,
+    ResolvedCliDef,
+    ResolvedCommandDef,
 )
+from ..core.parser import CliArgumentParser
 
 from .utils.renderer_ops import TableBuilder
 from .utils.pretty_renderer import PrettyRenderer
@@ -64,6 +66,68 @@ class CliDefDumper:
        COL_CHOICES, COL_BOUND,
        COL_HELP,
     ]
+
+
+    @classmethod
+    def format_usage(
+            cls, command: ResolvedCliDef|ResolvedCommandDef, *,
+            color: bool = False) -> str:
+        if not command.is_leaf:
+            raise ValueError("Usage formatting requires a leaf command")
+        options = ["[-h]"] if CliArgumentParser.help_enabled(command) else []
+        positionals = []
+        for argument in command.arguments:
+            if argument.has_bound_value:
+                continue
+            if argument.option is None:
+                values = cls._usage_values(argument)
+                if values:
+                    positionals.append(values)
+            elif argument.is_flag:
+                options.append(f"[{argument.option}]")
+            else:
+                values = cls._usage_values(argument)
+                option = f"{argument.option} {values}" if values else argument.option
+                options.append(f"[{option}]")
+
+        heading = "usage:"
+        path = " ".join(command.get_command_sequence())
+        if color:
+            renderer = PrettyRenderer()
+            heading = str(renderer.render_text(
+                heading, Style(bold=True, fg_color="cyan")
+            ))
+            path = str(renderer.render_text(
+                path, Style(bold=True, fg_color="magenta")
+            ))
+            options = [
+                str(renderer.render_text(option, Style(bold=True, fg_color="green")))
+                for option in options
+            ]
+        return " ".join([heading, path, *options, *positionals])
+
+
+    @staticmethod
+    def _usage_values(argument: ResolvedArgumentDef) -> str:
+        if argument.choices is not None:
+            metavar = "{" + ",".join(str(choice) for choice in argument.choices) + "}"
+        elif argument.option is None:
+            metavar = argument.key
+        else:
+            metavar = (argument.get_dest() or argument.key).upper()
+
+        lower = argument.mult.lower
+        upper = argument.mult.upper
+        if (argument.option is not None and argument.mult.is_optional
+                and argument.choices is not None and None not in argument.choices):
+            lower = 1
+        if upper is None:
+            required = [metavar] * lower
+            optional = f"[{metavar} ...]"
+            return " ".join([*required, optional])
+        required = [metavar] * lower
+        optional = [f"[{metavar}]"] * (upper - lower)
+        return " ".join([*required, *optional])
 
 
     @classmethod
@@ -163,10 +227,11 @@ class CliDefDumper:
     @classmethod
     def dump(
         cls,
-        cli_def: CliDef|ResolvedCliDef,
+        cli_def: CliDefNode|ResolvedCliDefNode,
         *,
         as_help: bool=False,
         as_resolved: bool=False,
+        include_hidden: bool|None=None,
     ) -> Table:
 
         if as_help:
@@ -177,7 +242,7 @@ class CliDefDumper:
         row_records = cls.dump_tree(
             cli_def,
             col_keys=col_keys,
-            include_hidden=not as_help,
+            include_hidden=not as_help if include_hidden is None else include_hidden,
         )
         col_keys = ["#"] + list(col_keys)
         row_separator = RowRecord(row_type=RowType.SEPARATOR)
@@ -251,15 +316,19 @@ class CliDefDumper:
     @classmethod
     def dump_pretty(
             cls,
-            cli_def: CliDef|ResolvedCliDef,
+            cli_def: CliDefNode|ResolvedCliDefNode,
             *,
             as_help: bool=False,
             as_resolved: bool=False,
+            include_hidden: bool|None=None,
             print_func: Callable|None = None,
             row_offset: int|None = None,
         ) -> Table:
 
-        table = cls.dump(cli_def, as_help=as_help, as_resolved=as_resolved)
+        table = cls.dump(
+            cli_def, as_help=as_help, as_resolved=as_resolved,
+            include_hidden=include_hidden,
+        )
 
         cls.print_table(
             table,

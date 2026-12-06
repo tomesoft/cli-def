@@ -10,7 +10,10 @@ import logging
 
 from ..core.models import (
     CliDef,
+    CommandDef,
     ResolvedCliDef,
+    ResolvedCommandDef,
+    ResolvedExecutableNode,
 )
 from ..backend.argparse import ArgparseBuilder
 from ..ops import CliDefDumper
@@ -19,6 +22,7 @@ from ..ops.utils.renderer import Column, Style
 from ..ops.utils.renderer_ops import TableBuilder
 from ..core.resolver import CliDefResolver
 from ..core.models.spec_type import SpecTypeValidationMode
+from ..core.parser import ArgumentParseResult, CliArgumentParser, ParamsView
 
 
 from .dispatcher import CliDispatcher
@@ -77,10 +81,15 @@ class CliRunner:
         #print("@@@2")
 
         if self._handle_early_parse:
-            early_args, remaining = self._early_parse(argv)
-            logging.debug(f"@@@@ early_args:{early_args}, remaining:{remaining}")
-
-            self.ctx = self._make_context(early_args)
+            early = self._early_parse(argv)
+            if not early.ok:
+                for error in early.errors:
+                    print(f"{self.cli_def.key}: error: {error.message}", file=sys.stderr)
+                raise SystemExit(2)
+            remaining = early.extra_args
+            logging.debug(f"@@@@ early_args:{early.params}, remaining:{remaining}")
+            self.ctx = self._make_context(early.params)
+            self.ctx.help_requested = early.help_requested
         else:
             remaining = argv
             self.ctx = self._make_context()
@@ -100,6 +109,8 @@ class CliRunner:
         handler_result = self._execute_backend(remaining)
         #print(f"@@@ hander_result type = {type(handler_result)}")
         #print("@@@7")
+        if isinstance(handler_result, int):
+            return CliResult([], exit_code=handler_result)
         if self.session:
             self.session.result_store.add(handler_result)
         #print("@@@8")
@@ -140,20 +151,19 @@ class CliRunner:
         return list(argv)
 
 
-    def _early_parse(self, argv: Sequence[str]) -> Tuple[argparse.Namespace|None, Sequence[str]]:
-        parser = self._build_early_parser()
-        #print(f"@@@@ _early_parser = {parser}")
-        if parser:
-            return parser.parse_known_args(argv)
-        return None, argv
+    def _early_parse(self, argv: Sequence[str]) -> ArgumentParseResult:
+        early_node = self._get_early_command()
+        return CliArgumentParser().parse_early(early_node.arguments, argv)
 
 
-    def _build_early_parser(self) -> argparse.ArgumentParser|None:
-        early_parser = self.builder.build_early_argparse(self.cli_def)
-        return early_parser
+    def _get_early_command(self) -> CommandDef:
+        early_node = self.cli_def.select_first(lambda n: n.key == CommandDef.EARLY)
+        if not isinstance(early_node, CommandDef):
+            raise RuntimeError("No _early command definition found")
+        return early_node
 
 
-    def _make_context(self, args: argparse.Namespace|None=None):
+    def _make_context(self, args: ParamsView|None=None):
         return make_runtime_context(args, self.default_ctx)
 
 
@@ -172,33 +182,7 @@ class CliRunner:
 
     def show_repl_help(self, command_path: Sequence[str] = ()) -> bool:
         if not command_path:
-            commands = [
-                command
-                for command in self.cli_def_resolved.commands
-                if command.visibility == "public"
-            ]
-            renderer = PrettyRenderer()
-            print(renderer.render_text("Commands:", Style(bold=True, fg_color="cyan")))
-            if commands:
-                table = TableBuilder.from_columns_and_values(
-                    [
-                        Column(
-                            "command",
-                            default_style=Style(bold=True, fg_color="magenta"),
-                        ),
-                        Column(
-                            "help",
-                            default_style=Style(min_width=10),
-                        ),
-                    ],
-                    [
-                        (command.key, command.help or "")
-                        for command in commands
-                    ],
-                    header_compositions=[],
-                )
-                for line in renderer.render_table(table):
-                    print(f"  {line}")
+            self._show_command_summary()
             return True
 
         command = self._find_public_command(command_path)
@@ -211,6 +195,76 @@ class CliRunner:
         assert isinstance(parser, argparse.ArgumentParser)
         parser.print_help()
         return True
+
+
+    def _show_command_summary(
+            self, commands: Sequence[ResolvedCommandDef]|None = None):
+        public_commands = [
+            command
+            for command in (
+                self.cli_def_resolved.commands if commands is None else commands
+            )
+            if command.visibility == "public"
+        ]
+        self._show_summary(
+            "Commands:", "command",
+            [(command.key, command.help or "") for command in public_commands],
+        )
+
+
+    def _show_early_options(self):
+        options = [
+            argument for argument in self._get_early_command().arguments
+            if argument.option is not None
+        ]
+        if not options:
+            return
+
+        rows = []
+        for argument in options:
+            assert argument.option is not None
+            label = ", ".join([argument.option, *argument.aliases])
+            if not argument.is_flag and argument.mult.upper != 0:
+                value = f"<{argument.key}>"
+                if argument.mult.upper is None or argument.mult.upper > 1:
+                    value += " ..."
+                if argument.mult.lower == 0 and (
+                    argument.choices is None
+                    or argument.mult.upper != 1
+                    or None in argument.choices
+                ):
+                    value = f"[{value}]"
+                label += f" {value}"
+            description = argument.help or ""
+            if argument.choices is not None:
+                choices = ", ".join(str(choice) for choice in argument.choices)
+                description += f"{' ' if description else ''}(choices: {choices})"
+            rows.append((label, description))
+
+        print()
+        self._show_summary("Early options:", "option", rows)
+
+
+    def _show_summary(self, title: str, column: str, rows: list[tuple[str, str]]):
+        renderer = PrettyRenderer()
+        print(renderer.render_text(title, Style(bold=True, fg_color="cyan")))
+        if rows:
+            table = TableBuilder.from_columns_and_values(
+                [
+                    Column(
+                        column,
+                        default_style=Style(bold=True, fg_color="magenta"),
+                    ),
+                    Column(
+                        "help",
+                        default_style=Style(min_width=10),
+                    ),
+                ],
+                rows,
+                header_compositions=[],
+            )
+            for line in renderer.render_table(table):
+                print(f"  {line}")
 
 
     def _find_public_command(self, command_path: Sequence[str]):
@@ -236,6 +290,26 @@ class CliRunner:
         CliDefDumper.dump_pretty(self.cli_def_resolved, as_help=True, as_resolved=True)
 
 
+    def _show_native_help(self, command: ResolvedExecutableNode):
+        if isinstance(command, ResolvedCliDef):
+            subcommands = command.commands
+        elif isinstance(command, ResolvedCommandDef):
+            subcommands = command.subcommands
+        else:
+            raise TypeError(f"Unsupported help target: {type(command).__name__}")
+
+        if subcommands:
+            self._show_command_summary(subcommands)
+        else:
+            print(CliDefDumper.format_usage(command, color=True))
+            print()
+            CliDefDumper.dump_pretty(
+                command, as_help=True, as_resolved=True, include_hidden=True,
+            )
+        if command is self.cli_def_resolved and self._handle_early_parse:
+            self._show_early_options()
+
+
     def _determine_backend(self) -> str:
         assert self.ctx is not None
         backend = self.ctx.backend or self.default_backend
@@ -243,12 +317,28 @@ class CliRunner:
 
 
     def _execute_backend(self, argv: Sequence[str]) -> Any:
+        if self.backend == "native":
+            logging.info(f"[native] backend argv:{argv!r}")
+            return self._execute_native(argv)
         if self.backend == "click":
             logging.info(f"[click] backend argv:{argv!r}")
             return self._execute_click(argv)
 
         logging.info(f"[argparse] backend argv:{argv!r}")
         return self._execute_argparse(argv)
+
+    def _execute_native(self, argv: Sequence[str]) -> Any:
+        parsed = CliArgumentParser().parse(self.cli_def_resolved, argv)
+        if parsed.help_requested:
+            if parsed.command is None:
+                raise RuntimeError("Native parser returned help without a command")
+            self._show_native_help(parsed.command)
+            return 0
+        if not parsed.ok:
+            for error in parsed.errors:
+                print(f"error: {error.message}", file=sys.stderr)
+            return 2
+        return self.dispatcher.dispatch_parsed(parsed, ctx=self.ctx)
 
 
     def _execute_argparse(self, argv: Sequence[str]) -> Any:

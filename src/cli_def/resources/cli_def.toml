@@ -6,9 +6,9 @@ help = "CliDef Script"
 
 [cli._early] # for early parsing
 args = [
-    {key="verbose", option="--verbose", aliases=["-v"], is_flag=true, default=false},
-    {key="debug", option="--debug", aliases=["-d"], is_flag=true, default=false},
-    {key="backend", option="--backend", type="str", choices=["argparse", "click"]},
+    {key="verbose", option="--verbose", aliases=["-v"], is_flag=true, default=false, help="Enable verbose logging"},
+    {key="debug", option="--debug", aliases=["-d"], is_flag=true, default=false, help="Enable debug logging"},
+    {key="backend", option="--backend", type="str", choices=["argparse", "click", "native"], help="Parser backend"},
 ]
 
 

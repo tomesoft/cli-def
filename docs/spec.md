@@ -53,7 +53,7 @@ entrypoint = "module:function"
 |inherit_from|list[str]|optional|継承元
 |bind|table|optional|パラメータ固定
 |visibility|str|optional|`public`（既定）または `hidden`
-|add_help|bool|optional|argparse only: enable or disable automatic `-h` / `--help`
+|add_help|bool|optional|argparse and native: enable or disable automatic `-h` / `--help`
 
 `visibility = "hidden"` のコマンドは通常どおり解析・実行できるが、ヘルプの
 コマンド一覧および補完候補には表示されない。ヘルプ用のツリー表示では、
@@ -77,7 +77,7 @@ add_help = false
 entrypoint = "myapp.plugins:dispatch"
 ```
 
-The argparse backend then leaves `-h` and `--help` in the unrecognized arguments
+The argparse and native backends then leave `-h` and `--help` in the unrecognized arguments
 instead of printing the forwarding command's help and exiting. The handler can
 pass these arguments to the downstream CLI through `event.extra_args`.
 
@@ -566,3 +566,16 @@ The `include` field is not present in resolved definitions.
 
 `_early` commands are evaluated before normal parsing.
 They are not part of the resolved CLI tree.
+
+Early parsing uses the native parser regardless of the selected backend.
+Options and aliases must match exactly: abbreviated long options and combined
+short flags are left unrecognized. Unrecognized tokens retain their order.
+The `--` delimiter and all following tokens are left untouched for normal
+parsing. When they are not defined as early options, `-h` and `--help` before
+`--` are also left in place for normal help handling or forwarding; their presence is recorded in
+`event.ctx.help_requested`. Help tokens after `--` do not set this flag.
+
+Early arguments support `store`, `append`, and boolean flag actions
+`store_true` and `store_false`. Unsupported actions are reported as errors.
+Invalid choices, including a missing value for the built-in `--backend`, exit
+with status 2 before dispatch.

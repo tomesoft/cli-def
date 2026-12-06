@@ -12,6 +12,7 @@ from cli_def.runtime import (
     CliRunner,
     CliRuntimeContext,
     CliSession,
+    ParamsView,
 )
 from cli_def.runtime.result import ResultStore, ResultView
 from cli_def.runtime.session import CliReplCompleter
@@ -99,6 +100,7 @@ def test_make_runtime_context_and_logging():
     assert ctx.lang == "fr"
     assert ctx.backend == "click"
     assert ctx.extra == {"value": 7}
+    assert make_runtime_context(ParamsView(vars(args)), default) == ctx
 
     setup_logging(CliRuntimeContext(debug=True))
     assert get_logging_level() == logging.DEBUG
@@ -109,6 +111,182 @@ def test_make_runtime_context_and_logging():
 
     setup_logging(CliRuntimeContext())
     assert get_logging_level() == logging.WARNING
+
+
+def test_early_parse_returns_params_view_without_changing_remaining_args():
+    cli_def = CliDefParser().parse_from_toml_text(
+        """
+[cli]
+key = "Demo"
+[cli._early]
+args = [
+  {key = "backend", option = "--backend", choices = ["argparse", "native"]},
+  {key = "verbose", option = "--verbose", is_flag = true},
+]
+"""
+    )
+    assert cli_def is not None
+    runner = CliRunner(cli_def, handle_early_parse=True)
+
+    parsed = runner._early_parse(
+        ["--backend", "native", "run", "--verbose", "value"]
+    )
+
+    assert isinstance(parsed.params, ParamsView)
+    assert parsed.params.backend == "native"
+    assert parsed.params.verbose is True
+    assert parsed.extra_args == ["run", "value"]
+    assert runner._make_context(parsed.params).backend == "native"
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_remaining", "help_requested"),
+    [
+        (["-vd", "--verb", "run"], ["-vd", "--verb", "run"], False),
+        (["run", "--help", "--verbose"], ["run", "--help"], True),
+        (["-h", "run"], ["-h", "run"], True),
+        (["run", "--", "--verbose", "--help"],
+         ["run", "--", "--verbose", "--help"], False),
+    ],
+)
+def test_native_early_preserves_unknown_help_and_delimiter(
+        argv, expected_remaining, help_requested):
+    from cli_def.script.common import load_builtin_cli_def
+
+    cli_def = load_builtin_cli_def()
+    assert cli_def is not None
+    result = CliRunner(cli_def, handle_early_parse=True)._early_parse(argv)
+
+    assert result.ok
+    assert result.extra_args == expected_remaining
+    assert result.help_requested is help_requested
+    assert result.params.verbose is ("--verbose" in argv and "--" not in argv)
+
+
+@pytest.mark.parametrize("argv", [
+    ["--backend"], ["--backend", "invalid"], ["--backend=invalid"],
+    ["--verbose=true"],
+])
+def test_native_early_rejects_invalid_options_without_dispatch(argv, capsys):
+    from cli_def.script.common import load_builtin_cli_def
+
+    cli_def = load_builtin_cli_def()
+    assert cli_def is not None
+    events = []
+    runner = CliRunner(cli_def, handle_early_parse=True, fallback_handler=events.append)
+
+    with pytest.raises(SystemExit) as exc:
+        runner.run(argv)
+
+    assert exc.value.code == 2
+    assert "error:" in capsys.readouterr().err
+    assert events == []
+
+
+def test_native_early_supports_dest_and_repeatable_options():
+    cli_def = CliDefParser().parse_from_toml_text(
+        """
+[cli]
+key = "Demo"
+[cli._early]
+args = [
+  {key = "mode", option = "--mode", dest = "chosen", default = "safe"},
+  {key = "tags", option = "--tag", mult = "1", action = "append"},
+]
+"""
+    )
+    assert cli_def is not None
+    runner = CliRunner(cli_def, handle_early_parse=True)
+    parsed = runner._early_parse(
+        ["--mode=fast", "run", "--tag", "one", "--tag", "two"]
+    )
+
+    assert parsed.ok
+    assert dict(parsed.params) == {"chosen": "fast", "tags": ["one", "two"]}
+    assert parsed.extra_args == ["run"]
+
+
+def test_native_early_does_not_mutate_repeatable_option_default():
+    cli_def = CliDefParser().parse_from_toml_text(
+        """
+[cli]
+key = "Demo"
+[cli._early]
+args = [{key = "tag", option = "--tag", mult = "1", action = "append", default = ["initial"]}]
+"""
+    )
+    assert cli_def is not None
+    runner = CliRunner(cli_def, handle_early_parse=True)
+
+    assert runner._early_parse(["--tag", "one"]).params.tag == ["initial", "one"]
+    assert runner._early_parse([]).params.tag == ["initial"]
+
+
+def test_native_early_boolean_action_defaults():
+    cli_def = CliDefParser().parse_from_toml_text(
+        """
+[cli]
+key = "Demo"
+[cli._early]
+args = [
+  {key = "enabled", option = "--disable", is_flag = true, action = "store_false"},
+  {key = "active", option = "--activate", is_flag = true, action = "store_true", default = true},
+]
+"""
+    )
+    assert cli_def is not None
+    runner = CliRunner(cli_def, handle_early_parse=True)
+
+    assert dict(runner._early_parse([]).params) == {"enabled": True, "active": False}
+    assert dict(runner._early_parse(["--disable", "--activate"]).params) == {
+        "enabled": False, "active": True,
+    }
+
+
+def test_native_early_rejects_unsupported_actions(capsys):
+    cli_def = CliDefParser().parse_from_toml_text(
+        """
+[cli]
+key = "Demo"
+[cli._early]
+args = [{key = "verbose", option = "-v", is_flag = true, action = "count"}]
+"""
+    )
+    assert cli_def is not None
+    runner = CliRunner(cli_def, handle_early_parse=True)
+
+    with pytest.raises(SystemExit) as exc:
+        runner.run(["-v"])
+    assert exc.value.code == 2
+    assert "Unsupported early argument action 'count'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("backend", ["argparse", "native"])
+@pytest.mark.parametrize(("forwarded", "help_requested"), [
+    (["child", "--help"], True),
+    (["child", "--", "--help", "--backend", "invalid"], False),
+])
+def test_early_help_intent_preserves_forwarding(backend, forwarded, help_requested):
+    cli_def = CliDefParser().parse_from_toml_text(
+        """
+[cli]
+key = "Demo"
+[cli._early]
+args = [{key = "backend", option = "--backend", choices = ["argparse", "native"]}]
+[cli.plugin]
+add_help = false
+"""
+    )
+    assert cli_def is not None
+    events = []
+    runner = CliRunner(cli_def, handle_early_parse=True, fallback_handler=events.append)
+
+    assert runner.run(["--backend", backend, "plugin", *forwarded]).exit_code == 0
+    expected_tail = ["--help"] if help_requested else ["--help", "--backend", "invalid"]
+    assert events[0].extra_args[-len(expected_tail):] == expected_tail
+    assert events[0].ctx is not None
+    assert events[0].ctx.help_requested is help_requested
+    assert events[0].ctx.backend == backend
 
 
 def test_runner_normalizes_arguments_and_exit_codes():
@@ -258,6 +436,15 @@ def test_repl_help_has_summary_and_command_levels(capsys):
     assert "internal" not in plain_summary
     assert "global_option" not in plain_summary
 
+    runner = CliRunner(cli_def, default_backend="native")
+    assert runner.run(["--help"]).exit_code == 0
+    assert capsys.readouterr().out == summary
+
+    assert runner.run(["deploy", "--help"]).exit_code == 0
+    deploy_summary = capsys.readouterr().out
+    assert "status" in deploy_summary
+    assert "--environment" not in deploy_summary
+
     assert session._handle_builtin(":help deploy")
     command_help = capsys.readouterr().out
     assert "--environment" in command_help
@@ -274,6 +461,35 @@ def test_repl_help_has_summary_and_command_levels(capsys):
 
     assert session._handle_builtin(":help internal")
     assert "Unknown command: internal" in capsys.readouterr().out
+
+
+def test_native_help_lists_only_active_early_options(capsys):
+    cli_def = CliDefParser().parse_from_mapping({
+        "cli": {
+            "key": "Tool",
+            "_early": {"args": [
+                {"key": "mode", "option": "--mode", "aliases": ["-m"],
+                 "choices": ["fast", "slow"], "help": "Select mode"},
+                {"key": "level", "option": "--level"},
+                {"key": "early_input"},
+            ]},
+            "run": {"help": "Run the command"},
+        },
+    })
+    assert cli_def is not None
+    runner = CliRunner(cli_def, default_backend="native")
+    assert runner.run(["--help"]).exit_code == 0
+    assert "Early options:" not in capsys.readouterr().out
+
+    runner = CliRunner(cli_def, default_backend="native", handle_early_parse=True)
+    assert runner.run(["value", "--help"]).exit_code == 0
+    output = capsys.readouterr().out
+    assert "Early options:" in output
+    assert "--mode, -m <mode>" in output
+    assert "--level [<level>]" in output
+    assert "Select mode" in output
+    assert "fast, slow" in output
+    assert "early_input" not in output
 
 
 def test_repl_completion_suggests_commands_options_and_subcommands():
@@ -816,6 +1032,48 @@ args = [{key = "name", spec_type = "unknown"}]
     message = result.results[0].message
     assert message is not None
     assert "Unknown spec type: 'unknown'" in message
+
+
+def test_session_uses_runtime_context_after_reload(tmp_path):
+    source = '[cli]\nkey = "Example"\nargs = [{key = "name"}]\n'
+    cli_def = CliDefParser().parse_from_toml_text(source)
+    assert cli_def is not None
+    cli_file = tmp_path / "example.toml"
+    cli_file.write_text(source, encoding="utf-8")
+    ctx = CliRuntimeContext(backend="native", lang="ja", extra={"origin": "test"})
+    events = []
+    session = CliSession(cli_def, ctx=ctx, fallback_handler=events.append)
+
+    for reload in (
+        lambda: True,
+        lambda: session.reload_from_text(source),
+        lambda: session.reload_from_file(str(cli_file)),
+    ):
+        assert reload()
+        assert session.execute_line("Ada").exit_code == 0
+        assert session.runner.backend == "native"
+        assert events[-1].ctx is ctx
+
+
+def test_native_session_does_not_store_parse_errors_or_help(capsys):
+    source = '[cli]\nkey = "Example"\n[cli.greet]\nargs = [{key = "name"}]\n'
+    cli_def = CliDefParser().parse_from_toml_text(source)
+    assert cli_def is not None
+    events = []
+    session = CliSession(
+        cli_def,
+        ctx=CliRuntimeContext(backend="native"),
+        fallback_handler=events.append,
+    )
+
+    assert session.execute_line("greet").exit_code == 2
+    assert "Missing required argument" in capsys.readouterr().err
+    help_result = session.execute_line("greet --help")
+    assert help_result.exit_code == 0
+    assert help_result.results == []
+    assert events == []
+    assert session.result_store.all_data() == []
+    assert session.result_store.journal_records() == []
 
 
 def test_repl_runs_command_and_exposes_results_to_eval(monkeypatch, capsys):

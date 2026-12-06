@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 import pytest
 
@@ -73,6 +74,133 @@ def test_main_help_and_no_args():
     with pytest.raises(SystemExit) as exc:
         main(["--help"])
     assert exc.value.code == 0
+
+
+@pytest.mark.parametrize("argv", [
+    ["--help", "--backend", "native"],
+    ["--backend", "native", "--help"],
+    ["--backend", "native", "-h"],
+])
+def test_native_cli_root_help_includes_early_options(argv, capsys):
+    from cli_def.runtime import CliSession
+
+    cli_def = load_builtin_cli_def()
+    assert cli_def is not None
+    session = CliSession(cli_def)
+    assert session._handle_builtin(":help")
+    repl_help = capsys.readouterr().out
+
+    assert main(argv) == 0
+    cli_help = capsys.readouterr().out
+    assert cli_help.startswith(repl_help)
+    assert "Early options:" not in repl_help
+    assert "Early options:" in cli_help
+    for option in ("--verbose", "-v", "--debug", "-d", "--backend"):
+        assert option in cli_help
+    plain_help = re.sub(r"\x1b\[[0-9;]*m", "", cli_help)
+    assert "argparse, click, native" in " ".join(plain_help.split())
+
+
+def test_native_cli_leaf_help_includes_usage(capsys):
+    assert main(["repl", "--help", "--backend", "native"]) == 0
+    output = capsys.readouterr().out
+    usage = output.splitlines()[0]
+    assert "\x1b[" in usage
+    assert re.sub(r"\x1b\[[0-9;]*m", "", usage) == (
+        "usage: cli-def repl [-h] [--file [CLI_DEF_FILE]] [--no-ctx-propagate]"
+    )
+
+
+@pytest.mark.parametrize("backend", ["argparse", "native", "click"])
+def test_cli_early_parse_does_not_use_argparse_builder(backend, monkeypatch, capsys):
+    from cli_def.backend.argparse import ArgparseBuilder
+
+    if backend == "click":
+        pytest.importorskip("click")
+
+    def fail_if_called(*args, **kwargs):
+        pytest.fail("argparse early parser was used")
+
+    monkeypatch.setattr(ArgparseBuilder, "build_early_argparse", fail_if_called)
+    assert main(["--backend", backend, "sketch", "tool"]) == 0
+    assert 'key = "tool"' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("backend_first", [True, False])
+def test_main_selects_and_propagates_native_backend(
+        tmp_path, monkeypatch, capsys, backend_first):
+    from cli_def.runtime import CliRunner
+
+    cli_file = tmp_path / "example.toml"
+    cli_file.write_text(
+        '[cli]\nkey = "Example"\nargs = [{key = "name"}]\n',
+        encoding="utf-8",
+    )
+    executions = []
+    execute_native = CliRunner._execute_native
+
+    def record_native(runner, argv):
+        executions.append(runner.cli_def.key)
+        return execute_native(runner, argv)
+
+    monkeypatch.setattr(CliRunner, "_execute_native", record_native)
+    argv = ["run", str(cli_file), "Ada"]
+    if backend_first:
+        argv = ["--backend", "native", *argv]
+    else:
+        argv = ["run", "--backend", "native", str(cli_file), "Ada"]
+
+    assert main(argv) == 0
+    assert executions == ["cli-def", "Example"]
+    assert "'name': 'Ada'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("propagate", [True, False])
+def test_repl_uses_selected_backend_and_survives_reload(
+        tmp_path, monkeypatch, capsys, propagate):
+    from cli_def.runtime import CliRunner, CliSession
+
+    cli_file = tmp_path / "example.toml"
+    cli_file.write_text(
+        '[cli]\nkey = "Example"\n[cli.greet]\nargs = [{key = "name"}]\n',
+        encoding="utf-8",
+    )
+    executions = []
+    execute_native = CliRunner._execute_native
+    execute_argparse = CliRunner._execute_argparse
+
+    def record_native(runner, argv):
+        executions.append((runner.cli_def.key, "native"))
+        return execute_native(runner, argv)
+
+    def record_argparse(runner, argv):
+        executions.append((runner.cli_def.key, "argparse"))
+        return execute_argparse(runner, argv)
+
+    lines = ["greet Ada", ":reload", "greet Bob", ":exit"]
+    if propagate:
+        lines = ["greet", "greet --help", *lines]
+    inputs = iter(lines)
+    monkeypatch.setattr(CliRunner, "_execute_native", record_native)
+    monkeypatch.setattr(CliRunner, "_execute_argparse", record_argparse)
+    monkeypatch.setattr(CliSession, "_read_line", lambda self, prompt: next(inputs))
+    argv = ["--backend", "native", "repl", "--file", str(cli_file)]
+    if not propagate:
+        argv.append("--no-ctx-propagate")
+
+    assert main(argv) == 0
+    backend = "native" if propagate else "argparse"
+    expected_child_calls = 4 if propagate else 2
+    assert executions == [("cli-def", "native")] + [
+        ("Example", backend)
+    ] * expected_child_calls
+    captured = capsys.readouterr()
+    output = captured.out
+    assert "'name': 'Ada'" in output
+    assert "'name': 'Bob'" in output
+    assert output.count("-> out[") == 2
+    if propagate:
+        assert "Missing required argument" in captured.err
 
 
 @pytest.mark.parametrize("option", ["--version", "-V"])

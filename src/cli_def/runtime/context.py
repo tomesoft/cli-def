@@ -8,5 +8,6 @@ class CliRuntimeContext:
     debug: bool = False
     verbose: bool = False
     lang: str = "en"
-    backend: Optional[str] = None # "argparse"  or "click"
+    backend: Optional[str] = None # "argparse", "click", or "native"
     extra: dict[str, Any] = field(default_factory=dict)
+    help_requested: bool = False
